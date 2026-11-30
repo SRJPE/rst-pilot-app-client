@@ -46,6 +46,7 @@ export default ({ config }) => {
     extra: {
       EXPO_PUBLIC_BASE_URL: process.env.EXPO_PUBLIC_BASE_URL,
       EXPO_PUBLIC_CLIENT_ID: process.env.EXPO_PUBLIC_CLIENT_ID,
+      APP_VARIANT: process.env.APP_VARIANT,
       eas: {
         projectId: 'a6f6224b-3c38-4476-ad72-6cbea4d1bdc6',
       },

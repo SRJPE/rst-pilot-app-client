@@ -11,6 +11,7 @@ import {
 } from 'native-base'
 import React, { useState } from 'react'
 import { ImageBackground } from 'react-native'
+import Constants from 'expo-constants'
 
 import {
   // @ts-ignore
@@ -38,6 +39,14 @@ import { showSlideAlert } from '../redux/reducers/slideAlertSlice'
 import { generateErrorMessage } from '../utils/helpers/helperFunctions'
 
 WebBrowser.maybeCompleteAuthSession()
+
+// Metro needs require() calls to be static/literal to bundle the asset, so
+// this can't be a single dynamic `require(...${variant}...)` - branch on the
+// known variants instead.
+const SIGN_IN_BACKGROUND =
+  Constants.expoConfig?.extra?.APP_VARIANT === 'yolo'
+    ? require('../../assets/sign_in_background_ybfmp.jpg')
+    : require('../../assets/sign_in_background.png')
 
 const SignIn = ({
   userCredentialsStore,
@@ -187,7 +196,7 @@ const SignIn = ({
     <KeyboardAvoidingView flex='1' behavior='padding'>
       <ImageBackground
         style={[{ flex: 1 }]}
-        source={require('../../assets/sign_in_background.png')}
+        source={SIGN_IN_BACKGROUND}
         resizeMode='cover'
       >
         <Box
