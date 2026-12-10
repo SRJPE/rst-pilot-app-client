@@ -117,13 +117,19 @@ const AddGeneticsModalContent = ({
       })
       console.log('🚀 ~ defaultSampleIDNumber', defaultSampleIDNumber)
       if (defaultSampleIDNumber) {
-        setInitialFormValues({
-          ...initialFormValues,
-          sampleId: defaultSampleIDNumber,
-        })
+        // Functional update + equality guard: with enableReinitialize on the
+        // Formik below, a new object on every store update would reset the
+        // form (and remount any open dropdown).
+        setInitialFormValues(prev =>
+          prev.sampleId === defaultSampleIDNumber
+            ? prev
+            : { ...prev, sampleId: defaultSampleIDNumber }
+        )
       }
     }
-  }, [previousGeneticSamples, species])
+    // previousGeneticSamples is a new array on every store update (see
+    // mapStateToProps), so depend on its length instead of its identity.
+  }, [previousGeneticSamples.length, species.value])
 
   const handleFormSubmit = (values: any) => {
     handleGeneticSampleFormSubmit(values)
@@ -139,7 +145,7 @@ const AddGeneticsModalContent = ({
   }
 
   return (
-    <ScrollView>
+    <ScrollView keyboardShouldPersistTaps='handled'>
       <Formik
         validationSchema={validationSchema}
         initialValues={initialFormValues}
@@ -310,9 +316,8 @@ const AddGeneticsModalContent = ({
                       placeholder={'Select Crew Member'}
                       // onValueChange={handleChange('crewMember')}
                       onValueChange={(itemValue: string) => {
-                        setFieldValue('crewMember', itemValue).then(() => {
-                          setFieldTouched('crewMember', true)
-                        })
+                        setFieldValue('crewMember', itemValue)
+                        setFieldTouched('crewMember', true)
                       }}
                       // setFieldTouched={() => setFieldTouched('crewMember')}
                       selectOptions={

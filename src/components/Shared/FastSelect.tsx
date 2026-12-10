@@ -122,7 +122,7 @@ const FastSelect = ({
         />
         <SelectIcon className='mr-3' as={ChevronDownIcon} />
       </SelectTrigger>
-      <SelectPortal>
+      <SelectPortal useRNModal>
         <SelectBackdrop />
         <SelectContent style={{ maxHeight: 400, overflow: 'scroll' }}>
           <SelectDragIndicatorWrapper>
