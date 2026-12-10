@@ -297,9 +297,10 @@ const StartedTrapping = ({
           : null,
         qcCompleted: null,
         qcCompletedAt: null,
-        comments: trapPostProcessingState?.[id]?.values.comments
-          ? trapPostProcessingState?.[id]?.values.comments
-          : null,
+        comments:
+          trapOperationsState?.[id]?.values.comments ||
+          trapPostProcessingState?.[id]?.values.comments ||
+          null,
         createdBy: userCredentialsStore.id,
       }
 

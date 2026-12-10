@@ -561,6 +561,7 @@ const TrapOperations = ({
         'rpm2',
         'rpm3',
         'trapVisitStartTime',
+        'comments',
       ]
       const extraFields = Object.keys(values).filter(
         key =>
@@ -1496,6 +1497,19 @@ const TrapOperations = ({
                         <CopyFormValuesDialog
                           valueType='environmental'
                           onSubmit={handleValuesCopy}
+                        />
+                      )}
+                      {values.trapStatus === trapNotInServiceIdentifier && (
+                        <FormInputComponent
+                          multiline={true}
+                          label={'Comments'}
+                          placeholder='Enter any additional comments'
+                          touched={touched}
+                          errors={errors}
+                          value={values.comments}
+                          camelName={'comments'}
+                          onChangeText={handleChange('comments')}
+                          onBlur={handleBlur('comments')}
                         />
                       )}
                       <Text

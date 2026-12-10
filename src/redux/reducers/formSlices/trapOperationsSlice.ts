@@ -26,6 +26,7 @@ export interface TrapOperationsValuesI {
   rpm3: number | null
   trapVisitStopTime: Date | null
   trapVisitStartTime: Date | null
+  comments?: string | null
 }
 
 const initialState: InitialStateI = {
@@ -47,6 +48,7 @@ const initialState: InitialStateI = {
       rpm3: null,
       trapVisitStopTime: null,
       trapVisitStartTime: null,
+      comments: null,
     },
     errors: {},
   },
