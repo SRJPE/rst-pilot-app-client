@@ -4,6 +4,7 @@ import { FormikState } from 'formik'
 import { isEqual } from 'lodash'
 import { Box, Button, HStack, Icon, Text } from 'native-base'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Alert } from 'react-native'
 import { connect, shallowEqual, useDispatch, useSelector } from 'react-redux'
 import {
   checkIfFormIsComplete,
@@ -13,7 +14,9 @@ import {
 import { resetTabsSlice } from '../../redux/reducers/formSlices/tabSlice'
 import { resetVisitSetupSlice } from '../../redux/reducers/formSlices/visitSetupSlice'
 import { TabStateI } from '../../redux/reducers/formSlices/tabSlice'
-import { AppDispatch, RootState } from '../../redux/store'
+import { AppDispatch, RootState, store } from '../../redux/store'
+import { hasTrapVisitInProgress } from '../../utils/trapVisitResume'
+import { backupTrapVisitInProgress } from '../../utils/recoveryBackup'
 import { fishProcessingSchema } from '../../utils/helpers/yupValidations'
 import { getAllTabProcessingResults } from '../../redux/reducers/formSlices/fishProcessingSlice'
 
@@ -264,17 +267,52 @@ const NavButtons = ({
   const handleLeftButton = () => {
     //navigate back to home screen from visit setup screen
     if (activePage === 'Visit Setup') {
-      console.log('resetting form', resetForm)
-      //If the left button the form is being reset to clear errors and input styles
-      if (resetForm) resetForm()
-      dispatch(resetNavigationSlice())
-      dispatch(resetVisitSetupSlice())
-      dispatch(resetTabsSlice())
-      navigation.reset({
-        index: 0,
-        routes: [{ name: 'Visit Setup' }],
-      })
-      navigation.getParent()?.navigate('Home')
+      const discardAndGoHome = () => {
+        //If the left button the form is being reset to clear errors and input styles
+        if (resetForm) resetForm()
+        dispatch(resetNavigationSlice())
+        dispatch(resetVisitSetupSlice())
+        dispatch(resetTabsSlice())
+        navigation.reset({
+          index: 0,
+          routes: [{ name: 'Visit Setup' }],
+        })
+        navigation.getParent()?.navigate('Home')
+      }
+
+      // With a visit in progress, Back used to discard it without asking.
+      // After a restart the app can reopen on this screen, so ask first:
+      // keeping the visit goes Home, where a banner offers to resume it.
+      // Discarding saves a recovery backup first.
+      if (hasTrapVisitInProgress(store.getState())) {
+        Alert.alert(
+          'Leave trap visit?',
+          'You can keep this trap visit and resume it from Home, or discard everything entered for it.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Keep visit',
+              // Edits on this screen are kept by the draft autosave, so
+              // nothing is submitted here (that could rebuild the tabs).
+              onPress: () => navigation.getParent()?.navigate('Home'),
+            },
+            {
+              text: 'Discard visit',
+              style: 'destructive',
+              onPress: () => {
+                backupTrapVisitInProgress(
+                  dispatch,
+                  store.getState(),
+                  'Discarded with Back on Visit Setup'
+                )
+                discardAndGoHome()
+              },
+            },
+          ]
+        )
+        return
+      }
+      discardAndGoHome()
       return
     }
 

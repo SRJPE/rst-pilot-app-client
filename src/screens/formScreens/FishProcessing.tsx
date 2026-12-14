@@ -33,6 +33,10 @@ import {
 import { StackActions } from '@react-navigation/native'
 import { showSlideAlert } from '../../redux/reducers/slideAlertSlice'
 import { useFormSave } from '../../context/FormSaveContext'
+import {
+  discardFormDraft,
+  useFormDraftAutosave,
+} from '../../utils/hooks/useFormDraftAutosave'
 
 const mapStateToProps = (state: RootState) => {
   const activeTabId = state.tabSlice.activeTabId
@@ -101,6 +105,8 @@ const FishProcessing = ({
     if (tabId) {
       const errors = checkForErrors(values)
       dispatch(saveFishProcessing({ tabId, values, errors }))
+      // The values are in the slice now, so the crash-safety draft can go.
+      discardFormDraft(dispatch, 'fishProcessing', tabId)
       dispatch(markFishProcessingCompleted({ tabId, value: true }))
 
       let stepCompletedCheck = true
@@ -214,6 +220,7 @@ const FishProcessing = ({
         setFieldTouched,
         setFieldValue,
         setFieldError,
+        setValues,
         touched,
         errors,
         values,
@@ -253,6 +260,16 @@ const FishProcessing = ({
           registerSaveHandler(() => onSubmit(values, activeTabId))
           return () => registerSaveHandler(null)
         }, [values, activeTabId])
+
+        // Crash safety: autosave what's typed here as a draft and put it
+        // back after a restart.
+        useFormDraftAutosave({
+          screenKey: 'fishProcessing',
+          tabId: activeTabId,
+          values,
+          restore: draft =>
+            setValues((current: any) => ({ ...current, ...draft })),
+        })
 
         const checkOtherTabForms = () => {
           const tabIds = Object.keys(tabSlice.tabs)

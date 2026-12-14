@@ -55,12 +55,23 @@ import ReviewValuesModal, {
   exportTrapVisitDataZip,
 } from '../../components/form/ReviewValuesModal'
 import ReviewValuesButton from '../../components/form/ReviewValuesButton'
+import CustomModal from '../../components/Shared/CustomModal'
+import ConfirmationModalContent from '../../components/Shared/ConfirmationModalContent'
 import CustomSelect from '@/src/components/Shared/CustomSelect'
 import { saveDraftForTab } from '../../redux/reducers/formSlices/pendingVisitDraftsSlice'
 import {
   buildTrapVisitSubmission,
   buildAllCatchRawSubmissions,
+  findTrapVisitDateMismatches,
+  findMultiTabDateMismatches,
 } from '../../utils/helpers/buildSubmissionPayloads'
+import { flushPersistedState } from '../../utils/persistence'
+import {
+  readFormDraft,
+  useFormDraftAutosave,
+} from '../../utils/hooks/useFormDraftAutosave'
+import { store } from '../../redux/store'
+import { reportError } from '../../utils/observe'
 
 const mapStateToProps = (state: RootState) => {
   return {
@@ -123,6 +134,9 @@ const IncompleteSections = ({
   const [reviewValuesModalIsOpen, setReviewValuesModalIsOpen] = useState(
     false as boolean
   )
+  const [dateMismatchMessage, setDateMismatchMessage] = useState<string | null>(
+    null
+  )
   const hasSubmittedRef = useRef(false)
   const [
     conditionalIncompleteSectionFields,
@@ -134,6 +148,17 @@ const IncompleteSections = ({
   ] = useState({} as any)
   const [isValid, setIsValid] = useState(false)
   const tabIds = Object.keys(tabState?.tabs)
+
+  // These answers cover the whole visit, not one tab, so one draft for the
+  // visit (cleared when the tabs reset on submit). Restored in the
+  // field-setup effect below, which would otherwise clear them whenever
+  // program defaults load.
+  const incompleteSectionsDraftId = tabIds.length ? 'visit' : null
+  useFormDraftAutosave({
+    screenKey: 'incompleteSections',
+    tabId: incompleteSectionsDraftId,
+    values: conditionalIncompleteSectionValues,
+  })
 
   useEffect(() => {
     dispatch(setIncompleteSectionTouched(true))
@@ -173,7 +198,73 @@ const IncompleteSections = ({
     }
   }, [conditionalIncompleteSectionFields, conditionalIncompleteSectionValues])
 
+  // Before submitting, ask the crew to confirm if (a) any trap's restart date
+  // isn't the same as its arrival date, or (b) traps in a multi-trap visit
+  // have different start or end dates. Either can be legitimate, but a
+  // mis-set date picker is the usual reason.
   const emitSubmission = () => {
+    if (isSubmitting) return
+
+    const checkArgs = {
+      tabIds: Object.keys(tabState.tabs),
+      tabState,
+      visitSetupState,
+      visitSetupDefaultState,
+      trapOperationsState,
+      trapPostProcessingState,
+      fishProcessingState,
+      dropdownsState,
+      userCredentialsStore,
+      fieldCheckValue: conditionalIncompleteSectionValues['fieldCheck'],
+    }
+
+    // The checks must never stop a submission, so each one fails open.
+    let perTrapMismatches: ReturnType<typeof findTrapVisitDateMismatches> = []
+    let multiTabMismatches: ReturnType<typeof findMultiTabDateMismatches> = []
+    try {
+      perTrapMismatches = findTrapVisitDateMismatches(checkArgs)
+    } catch (error) {
+      console.log('date mismatch check error (non-fatal): ', error)
+    }
+    try {
+      multiTabMismatches = findMultiTabDateMismatches(checkArgs)
+    } catch (error) {
+      console.log('multi-trap date check error (non-fatal): ', error)
+    }
+
+    if (!perTrapMismatches.length && !multiTabMismatches.length) {
+      proceedWithSubmission()
+      return
+    }
+
+    const sections: string[] = []
+    if (perTrapMismatches.length) {
+      const lines = perTrapMismatches
+        .map(
+          ({ trapName, start, end }) =>
+            `${trapName}: arrived ${end.toLocaleString()}, restarted ${start.toLocaleString()}`
+        )
+        .join('\n')
+      sections.push(
+        `Restart date differs from arrival date:\n${lines}\n\nIf the trap wasn't restarted on a different day, fix the restart time in Trap Post-Processing.`
+      )
+    }
+    multiTabMismatches.forEach(({ field, traps }) => {
+      const label = field === 'trapVisitTimeStart' ? 'start' : 'end'
+      const lines = traps
+        .map(({ trapName, date }) => `${trapName}: ${date.toLocaleString()}`)
+        .join('\n')
+      sections.push(
+        `Traps in this visit have different ${label} dates:\n${lines}`
+      )
+    })
+
+    setDateMismatchMessage(
+      `${sections.join('\n\n')}\n\nTap Go Back to fix the dates, or Submit Anyway if they're correct.`
+    )
+  }
+
+  const proceedWithSubmission = () => {
     if (isSubmitting) return // If already submitting, return early
 
     setIsSubmitting(true) // Set submitting state to true
@@ -223,7 +314,7 @@ const IncompleteSections = ({
     })
   }
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (hasSubmittedRef.current) return // If already submitted, return early
     try {
       saveTrapVisits()
@@ -232,7 +323,14 @@ const IncompleteSections = ({
         snapshotPendingDrafts()
       } catch (draftError) {
         console.log('snapshotPendingDrafts error (non-fatal): ', draftError)
+        reportError(draftError)
       }
+      // Make sure the visit has reached disk in the post bundler (and the
+      // drafts snapshot) before the form slices are cleared. Otherwise a crash
+      // between the two writes could save the cleared form without the
+      // submission. If saving above throws, we never get here and nothing is
+      // reset.
+      await flushPersistedState()
       resetAllFormSlices()
 
       hasSubmittedRef.current = true // Set submitted state to true
@@ -253,6 +351,7 @@ const IncompleteSections = ({
       }
     } catch (error) {
       console.log('submit error: ', error)
+      reportError(error)
     } finally {
       setIsSubmitting(false) // Reset submitting state after handling submission
     }
@@ -293,10 +392,16 @@ const IncompleteSections = ({
 
         setConditionalIncompleteSectionFields(sectionFieldsObj)
 
+        const savedDraft =
+          readFormDraft(
+            store.getState(),
+            'incompleteSections',
+            incompleteSectionsDraftId
+          ) ?? {}
         setConditionalIncompleteSectionValues(
           Object.keys(sectionFieldsObj).reduce<{ [key: string]: any }>(
             (obj, key) => {
-              obj[key] = undefined
+              obj[key] = savedDraft[key]
               return obj
             },
             {}
@@ -512,6 +617,28 @@ const IncompleteSections = ({
           )}
         </VStack>
       </ScrollView>
+      {dateMismatchMessage && (
+        <CustomModal
+          isOpen={!!dateMismatchMessage}
+          closeModal={() => setDateMismatchMessage(null)}
+          height='auto'
+          width={600}
+          style={{ borderRadius: 5 }}
+        >
+          <ConfirmationModalContent
+            height='auto'
+            modalHeader='Trap visit dates differ'
+            modalText={dateMismatchMessage}
+            cancelButtonLabel='Go Back'
+            confirmButtonLabel='Submit Anyway'
+            handlePressCancel={() => setDateMismatchMessage(null)}
+            handlePressConfirm={() => {
+              setDateMismatchMessage(null)
+              proceedWithSubmission()
+            }}
+          />
+        </CustomModal>
+      )}
       {reviewValuesModalIsOpen && (
         <ReviewValuesModal
           handleCloseReviewValuesModal={handleCloseReviewValuesModal}

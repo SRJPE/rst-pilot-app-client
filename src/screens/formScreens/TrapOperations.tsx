@@ -70,6 +70,12 @@ import {
   useTotalRevolutionsAutoCalc,
 } from '../../utils/hooks/useCounterRevolutions'
 import { useRepairTrapLocationId } from '../../utils/hooks/useRepairTrapLocationId'
+import {
+  discardFormDraft,
+  readFormDraft,
+  useFormDraftAutosave,
+} from '../../utils/hooks/useFormDraftAutosave'
+import { store } from '../../redux/store'
 
 const mapStateToProps = (state: RootState) => {
   return {
@@ -165,6 +171,12 @@ const TrapOperations = ({
   const trapNotInServiceIdentifier = 'trap not in service - restart trapping'
   const [turbidityToggle, setTurbidityToggle] = useState(false as boolean)
   const [endTime, setEndTime] = useState(null as any)
+  // onSubmit reads the arrival time through this ref. The save that runs when
+  // a tab's form unmounts (tab switch) calls the onSubmit captured when that
+  // tab mounted, so reading `endTime` directly saved a stale value: the
+  // previous tab's arrival time, or null.
+  const endTimeRef = useRef(endTime)
+  endTimeRef.current = endTime
   const [trapPermitInfo, setTrapPermitInfo] = useState<any>(null)
   const [trapLocationInfo, setTrapLocationInfo] = useState<any>(null)
   const [selectedProgramObj, setSelectedProgramObj] = useState<any>(null)
@@ -377,12 +389,14 @@ const TrapOperations = ({
               : values.waterTurbidity !== '' && values.waterTurbidity !== null
                 ? Number(values.waterTurbidity)
                 : values.waterTurbidity,
-            trapVisitStopTime: endTime, //refactor needed
+            trapVisitStopTime: endTimeRef.current, //refactor needed
             trapVisitStartTime: new Date(),
           },
           errors,
         })
       )
+      // The values are in the slice now, so the crash-safety draft can go.
+      discardFormDraft(dispatch, 'trapOperations', tabId)
       dispatch(markTrapOperationsCompleted({ tabId, value: true }))
       let stepCompletedCheck = true
       allTabIds.forEach(allTabId => {
@@ -489,6 +503,17 @@ const TrapOperations = ({
 
   useEffect(() => {
     if (activeTabId) {
+      // An arrival time typed before a crash or restart (autosaved draft)
+      // wins over the last value saved to the slice.
+      const draftEndTime = readFormDraft(
+        store.getState(),
+        'trapOperations',
+        activeTabId
+      )?.endTime
+      if (draftEndTime && !isNaN(new Date(draftEndTime).getTime())) {
+        setEndTime(new Date(draftEndTime))
+        return
+      }
       if (
         reduxState[activeTabId]?.values?.trapVisitStopTime &&
         reduxState[activeTabId]?.values?.trapVisitStopTime !== 'Invalid Date'
@@ -962,6 +987,7 @@ const TrapOperations = ({
         handleSubmit,
         setFieldValue,
         setFieldTouched,
+        setValues,
         touched,
         errors,
         values,
@@ -1129,6 +1155,27 @@ const TrapOperations = ({
           registerSaveHandler(() => onSubmit(values, activeTabId))
           return () => registerSaveHandler(null)
         }, [values, activeTabId, endTime])
+
+        // Crash safety: autosave what's typed here (and the arrival time,
+        // which lives outside Formik) as a draft, and put it back after a
+        // restart. The arrival time is restored in the endTime effect above.
+        const draftValues = useMemo(
+          () => ({ formValues: values, endTime }),
+          [values, endTime]
+        )
+        useFormDraftAutosave({
+          screenKey: 'trapOperations',
+          tabId: activeTabId,
+          values: draftValues,
+          restore: draft => {
+            if (draft?.formValues) {
+              setValues((current: any) => ({
+                ...current,
+                ...draft.formValues,
+              }))
+            }
+          },
+        })
 
         useEffect(() => {
           if (

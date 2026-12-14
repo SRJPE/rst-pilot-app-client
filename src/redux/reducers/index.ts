@@ -38,29 +38,32 @@ import monitoringProgramPostBundler from './postSlices/monitoringProgramPostBund
 import markRecaptureCacheSlice from './markRecaptureSlices/markRecaptureCache'
 import userAuthSlice from './userAuthSlice'
 import personnelSlice from './personnelSlice'
+import formDraftsSlice from './formSlices/formDraftsSlice'
+import recoveryBackupSlice, { withRecoveryRestore } from './recoveryBackupSlice'
 
-const dropdownsPersistConfig = {
-  key: 'dropdowns',
+// Every persisted slice goes through this. `timeout: 0` turns off
+// redux-persist's rehydrate timer. With the default 5000 ms, a key that
+// took longer than 5 s to read on a slow cold start was rehydrated as
+// *initial state*, and the next write overwrote the stored data, so an
+// in-progress trap visit could be wiped. Do not change existing key strings:
+// that would orphan data already on devices.
+const makePersistConfig = (key: string) => ({
+  key,
   version: 1,
   storage: AsyncStorage,
-}
+  timeout: 0,
+})
 
-const visitSetupDefaultsPersistConfig = {
-  key: 'visitSetupDefaults',
-  version: 1,
-  storage: AsyncStorage,
-}
-const markRecaptureCachePersistConfig = {
-  key: 'markRecaptureCachePersistConfig',
-  version: 1,
-  storage: AsyncStorage,
-}
+const dropdownsPersistConfig = makePersistConfig('dropdowns')
 
-const trapVisitPostPersistConfig = {
-  key: 'trapVisitPostPersistConfig',
-  version: 1,
-  storage: AsyncStorage,
-}
+const visitSetupDefaultsPersistConfig = makePersistConfig('visitSetupDefaults')
+const markRecaptureCachePersistConfig = makePersistConfig(
+  'markRecaptureCachePersistConfig'
+)
+
+const trapVisitPostPersistConfig = makePersistConfig(
+  'trapVisitPostPersistConfig'
+)
 // SHOULD POSSIBLY USE SECURE STORE INSTEAD OF ASYNC STORAGE
 //import SecureStore from 'expo-secure-store'
 
@@ -104,94 +107,98 @@ export interface Options {
 //   storage: createSecureStorage(),
 // }
 
-const userCredentialsPersistConfig = {
-  key: 'userCredentialsPersistConfig',
-  version: 1,
-  storage: AsyncStorage,
-}
+const userCredentialsPersistConfig = makePersistConfig(
+  'userCredentialsPersistConfig'
+)
 
-const markRecaptureFormPostPersistConfig = {
-  key: 'markRecaptureFormPostPersistConfig',
-  version: 1,
-  storage: AsyncStorage,
-}
-const monitoringProgramPostPersistConfig = {
-  key: 'monitoringProgramPostPersistConfig',
-  version: 1,
-  storage: AsyncStorage,
-}
+const markRecaptureFormPostPersistConfig = makePersistConfig(
+  'markRecaptureFormPostPersistConfig'
+)
+const monitoringProgramPostPersistConfig = makePersistConfig(
+  'monitoringProgramPostPersistConfig'
+)
 
-const trapVisitTabSlicePersistConfig = {
-  key: 'trapVisitTabSlicePersistConfig',
-  version: 1,
-  storage: AsyncStorage,
-}
+const trapVisitTabSlicePersistConfig = makePersistConfig(
+  'trapVisitTabSlicePersistConfig'
+)
 
-const trapVisitSetupPersistConfig = {
-  key: 'trapVisitSetupPersistConfig',
-  version: 1,
-  storage: AsyncStorage,
-}
+const trapVisitSetupPersistConfig = makePersistConfig(
+  'trapVisitSetupPersistConfig'
+)
 
-const trapVisitTrapOperationsPersistConfig = {
-  key: 'trapVisitTrapOperationsPersistConfig',
-  version: 1,
-  storage: AsyncStorage,
-}
+const trapVisitTrapOperationsPersistConfig = makePersistConfig(
+  'trapVisitTrapOperationsPersistConfig'
+)
 
-const trapVisitFishProcessingPersistConfig = {
-  key: 'trapVisitFishProcessingPersistConfig',
-  version: 1,
-  storage: AsyncStorage,
-}
+const trapVisitFishProcessingPersistConfig = makePersistConfig(
+  'trapVisitFishProcessingPersistConfig'
+)
 
-const trapVisitFishInputPersistConfig = {
-  key: 'trapVisitFishInputPersistConfig',
-  version: 1,
-  storage: AsyncStorage,
-}
+const trapVisitFishInputPersistConfig = makePersistConfig(
+  'trapVisitFishInputPersistConfig'
+)
 
-const trapVisitBatchCountPersistConfig = {
-  key: 'trapVisitBatchCountPersistConfig',
-  version: 1,
-  storage: AsyncStorage,
-}
+const trapVisitBatchCountPersistConfig = makePersistConfig(
+  'trapVisitBatchCountPersistConfig'
+)
 
-const trapVisitPostProcessingPersistConfig = {
-  key: 'trapVisitPostProcessingPersistConfig',
-  version: 1,
-  storage: AsyncStorage,
-}
+const trapVisitPostProcessingPersistConfig = makePersistConfig(
+  'trapVisitPostProcessingPersistConfig'
+)
 
-const pendingVisitDraftsPersistConfig = {
-  key: 'pendingVisitDraftsPersistConfig',
-  version: 1,
-  storage: AsyncStorage,
-}
+const pendingVisitDraftsPersistConfig = makePersistConfig(
+  'pendingVisitDraftsPersistConfig'
+)
 
-const fishHoldingPersistConfig = {
-  key: 'fishHoldingPersistConfig',
-  version: 1,
-  storage: AsyncStorage,
-}
+const fishHoldingPersistConfig = makePersistConfig('fishHoldingPersistConfig')
 
-const addFishDraftPersistConfig = {
-  key: 'addFishDraftPersistConfig',
-  version: 1,
-  storage: AsyncStorage,
-}
+const addFishDraftPersistConfig = makePersistConfig('addFishDraftPersistConfig')
 
-const releaseTrialPersistConfig = {
-  key: 'releaseTrialPersistConfig',
-  version: 1,
-  storage: AsyncStorage,
-}
+const releaseTrialPersistConfig = makePersistConfig('releaseTrialPersistConfig')
 
-const releaseTrialDataEntryPersistConfig = {
-  key: 'releaseTrialDataEntryPersistConfig',
-  version: 1,
-  storage: AsyncStorage,
+const releaseTrialDataEntryPersistConfig = makePersistConfig(
+  'releaseTrialDataEntryPersistConfig'
+)
+
+// Wizard position and the per-fish marks/genetics/paper-entry state used to
+// live only in memory, so a restart sent the user back to Visit Setup
+// with those pieces gone. Persisted so a visit resumes where it left off.
+const trapVisitNavigationPersistConfig = {
+  ...makePersistConfig('trapVisitNavigationPersistConfig'),
+  // Restore the user's progress (activeStep, flags, each step's `completed`)
+  // but keep the step definitions from code, so a later change to formSteps
+  // isn't hidden by a stale copy saved on the device.
+  stateReconciler: (
+    inboundState: any,
+    _originalState: any,
+    reducedState: any
+  ) => {
+    if (!inboundState || typeof inboundState !== 'object') return reducedState
+    const steps = { ...reducedState.steps }
+    Object.keys(steps).forEach(key => {
+      const savedStep = inboundState.steps?.[key]
+      if (savedStep && 'completed' in savedStep) {
+        steps[key] = { ...steps[key], completed: savedStep.completed }
+      }
+    })
+    return { ...reducedState, ...inboundState, steps }
+  },
 }
+const addMarksOrTagsPersistConfig = makePersistConfig(
+  'addMarksOrTagsPersistConfig'
+)
+const addGeneticSamplesPersistConfig = makePersistConfig(
+  'addGeneticSamplesPersistConfig'
+)
+const paperEntryPersistConfig = makePersistConfig('paperEntryPersistConfig')
+const formDraftsPersistConfig = makePersistConfig('formDraftsPersistConfig')
+const recoveryBackupPersistConfig = makePersistConfig(
+  'recoveryBackupPersistConfig'
+)
+
+// The slices wrapped in withRecoveryRestore below make up a trap visit in
+// progress. They can be restored from a backup (see utils/recoveryBackup.ts,
+// RECOVERABLE_SLICE_KEYS).
 
 export default combineReducers({
   dropdowns: persistReducer(dropdownsPersistConfig, dropdownsSlice),
@@ -200,23 +207,41 @@ export default combineReducers({
     visitSetupDefaultsSlice
   ),
   slideAlert: slideAlertSlice,
-  navigation: navigationSlice,
-  visitSetup: persistReducer(trapVisitSetupPersistConfig, visitSetupSlice),
+  navigation: persistReducer(
+    trapVisitNavigationPersistConfig,
+    withRecoveryRestore('navigation', navigationSlice)
+  ),
+  visitSetup: persistReducer(
+    trapVisitSetupPersistConfig,
+    withRecoveryRestore('visitSetup', visitSetupSlice)
+  ),
   trapOperations: persistReducer(
     trapVisitTrapOperationsPersistConfig,
-    trapOperationsSlice
+    withRecoveryRestore('trapOperations', trapOperationsSlice)
   ),
   fishProcessing: persistReducer(
     trapVisitFishProcessingPersistConfig,
-    fishProcessingSlice
+    withRecoveryRestore('fishProcessing', fishProcessingSlice)
   ),
-  fishInput: persistReducer(trapVisitFishInputPersistConfig, fishInputSlice),
-  addFishDraft: persistReducer(addFishDraftPersistConfig, addFishDraftSlice),
-  addMarksOrTags: addMarksOrTagsSlice,
-  addGeneticSamples: addGeneticSamplesSlice,
+  fishInput: persistReducer(
+    trapVisitFishInputPersistConfig,
+    withRecoveryRestore('fishInput', fishInputSlice)
+  ),
+  addFishDraft: persistReducer(
+    addFishDraftPersistConfig,
+    withRecoveryRestore('addFishDraft', addFishDraftSlice)
+  ),
+  addMarksOrTags: persistReducer(
+    addMarksOrTagsPersistConfig,
+    withRecoveryRestore('addMarksOrTags', addMarksOrTagsSlice)
+  ),
+  addGeneticSamples: persistReducer(
+    addGeneticSamplesPersistConfig,
+    withRecoveryRestore('addGeneticSamples', addGeneticSamplesSlice)
+  ),
   trapPostProcessing: persistReducer(
     trapVisitPostProcessingPersistConfig,
-    trapPostProcessingSlice
+    withRecoveryRestore('trapPostProcessing', trapPostProcessingSlice)
   ),
   markRecaptureNavigation: markRecaptureNavigationSlice,
   markRecaptureCache: persistReducer(
@@ -236,7 +261,10 @@ export default combineReducers({
     monitoringProgramPostBundler
   ),
   connectivity: connectivitySlice,
-  paperEntry: paperEntrySlice,
+  paperEntry: persistReducer(
+    paperEntryPersistConfig,
+    withRecoveryRestore('paperEntry', paperEntrySlice)
+  ),
   fishHolding: persistReducer(fishHoldingPersistConfig, fishHoldingSlice),
   releaseTrial: persistReducer(releaseTrialPersistConfig, releaseTrialSlice),
   releaseTrialDataEntry: persistReducer(
@@ -250,8 +278,14 @@ export default combineReducers({
   ),
   trappingSites: trappingSitesSlice,
   crewMembers: crewMembersSlice,
-  tabSlice: persistReducer(trapVisitTabSlicePersistConfig, tabSlice),
-  batchCount: persistReducer(trapVisitBatchCountPersistConfig, batchCountSlice),
+  tabSlice: persistReducer(
+    trapVisitTabSlicePersistConfig,
+    withRecoveryRestore('tabSlice', tabSlice)
+  ),
+  batchCount: persistReducer(
+    trapVisitBatchCountPersistConfig,
+    withRecoveryRestore('batchCount', batchCountSlice)
+  ),
   pendingVisitDrafts: persistReducer(
     pendingVisitDraftsPersistConfig,
     pendingVisitDraftsSlice
@@ -263,4 +297,12 @@ export default combineReducers({
   multipleTraps: multipleTrapsSlice,
   userAuth: userAuthSlice,
   personnel: personnelSlice,
+  recoveryBackup: persistReducer(
+    recoveryBackupPersistConfig,
+    recoveryBackupSlice
+  ),
+  formDrafts: persistReducer(
+    formDraftsPersistConfig,
+    withRecoveryRestore('formDrafts', formDraftsSlice)
+  ),
 })

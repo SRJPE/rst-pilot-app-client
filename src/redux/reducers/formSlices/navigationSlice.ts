@@ -1,5 +1,4 @@
 import { createSlice } from '@reduxjs/toolkit'
-import FishHolding from '../../../screens/formScreens/FishHolding'
 
 export const numOfFormSteps = 6
 

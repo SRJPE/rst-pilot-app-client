@@ -58,6 +58,10 @@ import { find } from 'lodash'
 import { AppDispatch, RootState } from '../../redux/store'
 import { useFormSave } from '../../context/FormSaveContext'
 import {
+  discardFormDraft,
+  useFormDraftAutosave,
+} from '../../utils/hooks/useFormDraftAutosave'
+import {
   useMostRecentTrapVisitForLocation,
   usePrefillFieldFromPreviousVisit,
   useTotalRevolutionsAutoCalc,
@@ -164,7 +168,6 @@ const TrapPostProcessing = ({
   )
 
   const [locationClicked, setLocationClicked] = useState(false as boolean)
-  const [startTime, setStartTime] = useState(null as any)
   const [selectedProgramObj, setSelectedProgramObj] = useState<any>(null)
   const [validationSchema, setValidationSchema] = useState<any>(
     trapPostProcessingSchema
@@ -179,17 +182,22 @@ const TrapPostProcessing = ({
 
   const userPrograms = userCredentialsStore?.userPrograms || []
 
-  useEffect(() => {
-    const trapOpsValues = trapOperationsStore?.[tabSlice.activeTabId]?.values
-    if (startTime === null && trapOpsValues) {
-      setStartTime(trapOpsValues.trapVisitStopTime || new Date())
-    }
-  }, [trapOperationsStore?.[tabSlice.activeTabId]?.values])
-
-  const onStartTimeChange = (event: any, selectedDate: any) => {
-    const currentDate = selectedDate
-    setStartTime(currentDate)
+  // The restart time ("Trapping Start Date and Time") lives in each tab's
+  // Formik values as `trapVisitStartTime`, so it is saved and restored per
+  // tab like every other field. It used to be one useState shared by all
+  // tabs, which carried one tab's time into another and saved the current
+  // time on tab switch (the unmount save read a stale `null` startTime).
+  // When a tab has no restart time yet, it defaults to that tab's arrival
+  // time from Trap Operations.
+  const toValidDate = (value: any): Date | null => {
+    if (!value || value === 'Invalid Date') return null
+    const date = new Date(value)
+    return isNaN(date.getTime()) ? null : date
   }
+  const getTrapOpsStopTime = (tabId: string | null | undefined) =>
+    toValidDate(
+      trapOperationsStore?.[tabId ?? 'placeholderId']?.values?.trapVisitStopTime
+    )
 
   const tabIds = Object.keys(tabSlice.tabs)
   const shouldNavigateToFishInput = showFishInputButton({
@@ -257,19 +265,6 @@ const TrapPostProcessing = ({
     selectedProgramId,
   ])
 
-  useEffect(() => {
-    if (activeTabId) {
-      if (
-        reduxState[activeTabId]?.values?.trapVisitStartTime &&
-        reduxState[activeTabId]?.values?.trapVisitStartTime !== 'Invalid Date'
-      ) {
-        setStartTime(
-          reduxState[activeTabId]?.values?.trapVisitStartTime || new Date()
-        )
-      }
-    }
-  }, [activeTabId, reduxState])
-
   const getCurrentLocation = (setFieldTouched: any, setFieldValue: any) => {
     ;(async () => {
       let { status } = await Location.requestForegroundPermissionsAsync()
@@ -316,7 +311,10 @@ const TrapPostProcessing = ({
   const onSubmit = (values: any, tabId: string) => {
     let trapVisitStartTime = null
     if (values.endingTrapStatus == 'Restart Trap') {
-      trapVisitStartTime = startTime || new Date()
+      trapVisitStartTime =
+        toValidDate(values.trapVisitStartTime) ||
+        getTrapOpsStopTime(tabId) ||
+        new Date()
     }
     const errors = checkForErrors(values)
     dispatch(
@@ -333,6 +331,8 @@ const TrapPostProcessing = ({
         errors,
       })
     )
+    // The values are in the slice now, so the crash-safety draft can go.
+    discardFormDraft(dispatch, 'trapPostProcessing', tabId)
     dispatch(markTrapPostProcessingCompleted({ tabId, value: true }))
     let stepCompletedCheck = true
     const allTabIds: string[] = Object.keys(tabSlice.tabs)
@@ -396,8 +396,23 @@ const TrapPostProcessing = ({
       }
     }
 
+    // Default the restart time to this tab's arrival time. Only a stable
+    // value goes here (never `new Date()`), since enableReinitialize would
+    // reset the form whenever initialValues changes.
+    initialValues = {
+      ...initialValues,
+      trapVisitStartTime:
+        toValidDate(initialValues.trapVisitStartTime) ||
+        getTrapOpsStopTime(activeTabId),
+    }
+
     return initialValues
-  }, [reduxState, activeTabId])
+  }, [
+    reduxState,
+    activeTabId,
+    trapOperationsStore?.[activeTabId ?? 'placeholderId']?.values
+      ?.trapVisitStopTime,
+  ])
 
   const nonFeatherYubaProgram = !userPrograms.some((element: string) =>
     ['Feather RST Monitoring', 'Yuba River RST Monitoring'].includes(element)
@@ -796,14 +811,20 @@ const TrapPostProcessing = ({
                   </FormControl.Label>
                 </HStack>
                 <Box alignSelf='flex-start' ml='-2'>
-                  {startTime ? (
-                    <DateTimePicker
-                      value={startTime ? new Date(startTime) : new Date()}
-                      mode='datetime'
-                      onChange={onStartTimeChange}
-                      accentColor='#007C7C'
-                    />
-                  ) : null}
+                  <DateTimePicker
+                    value={
+                      toValidDate(values.trapVisitStartTime) ||
+                      getTrapOpsStopTime(activeTabId) ||
+                      new Date()
+                    }
+                    mode='datetime'
+                    onChange={(event: any, selectedDate: any) => {
+                      if (selectedDate) {
+                        setFieldValue('trapVisitStartTime', selectedDate)
+                      }
+                    }}
+                    accentColor='#007C7C'
+                  />
                 </Box>
               </VStack>
             </FormControl>
@@ -851,7 +872,6 @@ const TrapPostProcessing = ({
         </FormControl>
       )
     } else {
-      setStartTime(null)
       return null
     }
   }
@@ -935,6 +955,7 @@ const TrapPostProcessing = ({
         handleSubmit,
         setFieldTouched,
         setFieldValue,
+        setValues,
         touched,
         errors,
         values,
@@ -998,7 +1019,17 @@ const TrapPostProcessing = ({
         useEffect(() => {
           registerSaveHandler(() => onSubmit(values, activeTabId ?? ''))
           return () => registerSaveHandler(null)
-        }, [values, activeTabId, startTime])
+        }, [values, activeTabId])
+
+        // Crash safety: autosave what's typed here as a draft and put it
+        // back after a restart.
+        useFormDraftAutosave({
+          screenKey: 'trapPostProcessing',
+          tabId: activeTabId,
+          values,
+          restore: draft =>
+            setValues((current: any) => ({ ...current, ...draft })),
+        })
 
         usePrefillFieldFromPreviousVisit({
           fieldName: 'counterStart',
@@ -1039,7 +1070,6 @@ const TrapPostProcessing = ({
             touched,
             activePage,
             values,
-            startTime,
             isValid,
             fishProcessingSlice,
           ]

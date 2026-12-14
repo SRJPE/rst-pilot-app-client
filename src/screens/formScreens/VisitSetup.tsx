@@ -38,7 +38,14 @@ import {
   resetTabsSlice,
 } from '../../redux/reducers/formSlices/tabSlice'
 import { uniqBy, sortBy, find, set } from 'lodash'
-import { DeviceEventEmitter, TouchableWithoutFeedback } from 'react-native'
+import {
+  Alert,
+  DeviceEventEmitter,
+  TouchableWithoutFeedback,
+} from 'react-native'
+import { hasTrapVisitInProgress } from '../../utils/trapVisitResume'
+import { backupTrapVisitInProgress } from '../../utils/recoveryBackup'
+import { store } from '../../redux/store'
 import CustomSelect from '../../components/Shared/CustomSelect'
 import { uid } from 'uid'
 import TrapNameDropDown from '../../components/form/TrapNameDropDown'
@@ -54,6 +61,10 @@ import { InferType } from 'yup'
 import { resetFishInputSlice } from '@/src/redux/reducers/formSlices/fishInputSlice'
 import { resetBatchCountSlice } from '@/src/redux/reducers/formSlices/batchCountSlice'
 import { useFormSave } from '../../context/FormSaveContext'
+import {
+  discardFormDraft,
+  useFormDraftAutosave,
+} from '../../utils/hooks/useFormDraftAutosave'
 import { resolveTrapLocationId } from '../../utils/helpers/resolveTrapLocationId'
 import { deriveTrapLocationId } from '../../utils/helpers/deriveTrapLocationId'
 
@@ -467,6 +478,8 @@ const VisitSetup = ({
       }
     }
     dispatch(markStepCompleted({ propName: 'visitSetup' }))
+    // The values are in the slice now, so the crash-safety draft can go.
+    discardFormDraft(dispatch, 'visitSetup', tabId)
   }
 
   const updateSelectedProgram = (streamName: string) => {
@@ -701,6 +714,7 @@ const VisitSetup = ({
         setFieldValue,
         setFieldTouched,
         setFieldError,
+        setValues,
         touched,
         errors,
         values,
@@ -722,6 +736,17 @@ const VisitSetup = ({
           registerSaveHandler(() => onSubmit(values, tabSlice.activeTabId))
           return () => registerSaveHandler(null)
         }, [values, tabSlice.activeTabId])
+
+        // Crash safety: autosave edits as a draft and put them back after a
+        // restart. Only once the visit's tabs exist: before that, saving would
+        // mean running onSubmit, which creates the tabs.
+        useFormDraftAutosave({
+          screenKey: 'visitSetup',
+          tabId: tabSlice.activeTabId,
+          values,
+          restore: draft =>
+            setValues((current: any) => ({ ...current, ...draft })),
+        })
 
         const navButtons = useMemo(() => {
           return (
@@ -845,29 +870,62 @@ const VisitSetup = ({
                       selectedValue={values.stream || ''}
                       placeholder='Select Stream'
                       onValueChange={(itemValue: string) => {
-                        setFieldValue('stream', itemValue).then(() => {
-                          setFieldTouched('stream', true)
-                        })
-                        // setFieldValue('stream', itemValue)
-                        // setFieldTouched('stream', true)
-                        setFieldError('stream', undefined)
-
-                        if (itemValue !== values.stream) {
-                          setFieldValue('trapSite', []).then(() => {
-                            setFieldTouched('trapSite', false)
+                        const applyStreamChange = () => {
+                          setFieldValue('stream', itemValue).then(() => {
+                            setFieldTouched('stream', true)
                           })
-                          setFieldValue('trapName', []).then(() => {
-                            setFieldTouched('trapName', false)
+                          // setFieldValue('stream', itemValue)
+                          // setFieldTouched('stream', true)
+                          setFieldError('stream', undefined)
+
+                          if (itemValue !== values.stream) {
+                            setFieldValue('trapSite', []).then(() => {
+                              setFieldTouched('trapSite', false)
+                            })
+                            setFieldValue('trapName', []).then(() => {
+                              setFieldTouched('trapName', false)
+                            })
+                          }
+
+                          updateSelectedProgram(itemValue)
+                          setFieldValue('crew', []).then(() => {
+                            setFieldTouched('crew', false)
+                          })
+                          setFieldValue('dataRecorder', undefined).then(() => {
+                            setFieldTouched('dataRecorder', false)
                           })
                         }
 
-                        updateSelectedProgram(itemValue)
-                        setFieldValue('crew', []).then(() => {
-                          setFieldTouched('crew', false)
-                        })
-                        setFieldValue('dataRecorder', undefined).then(() => {
-                          setFieldTouched('dataRecorder', false)
-                        })
+                        // Choosing a stream clears every form slice
+                        // (updateSelectedProgram). With a visit in progress,
+                        // re-picking the same stream does nothing, and a
+                        // different stream needs confirmation and is backed
+                        // up first, so a stray tap (e.g. after the app
+                        // restarted onto this screen) can't wipe the visit.
+                        if (hasTrapVisitInProgress(store.getState())) {
+                          if (itemValue === values.stream) return
+                          Alert.alert(
+                            'Discard trap visit in progress?',
+                            'Changing the stream clears everything entered for this trap visit.',
+                            [
+                              { text: 'Keep visit', style: 'cancel' },
+                              {
+                                text: 'Change stream',
+                                style: 'destructive',
+                                onPress: () => {
+                                  backupTrapVisitInProgress(
+                                    dispatch,
+                                    store.getState(),
+                                    'Stream changed on Visit Setup'
+                                  )
+                                  applyStreamChange()
+                                },
+                              },
+                            ]
+                          )
+                          return
+                        }
+                        applyStreamChange()
                       }}
                       selectOptions={visitSetupDefaultsState?.programs?.map(
                         (program: any) => ({

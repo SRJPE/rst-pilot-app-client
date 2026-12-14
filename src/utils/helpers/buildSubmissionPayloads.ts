@@ -253,6 +253,125 @@ export const buildTrapVisitSubmission = ({
   }
 }
 
+export type TrapVisitDateMismatch = {
+  tabId: string
+  trapName: string
+  start: Date
+  end: Date
+}
+
+/**
+ * Returns the tabs whose trap visit payload has a start and end time on
+ * different calendar dates (local time), so the submit screen can ask the
+ * crew to confirm before sending.
+ *
+ * Only the default restart flow is checked: end = arrival time on Trap
+ * Operations, start = when the trap went back in the water on Post-Processing.
+ * Programs with `sampleTime` are skipped because their start and end fall on
+ * different days on purpose. Programs with `trapVisitTime` or `arrivalTime`
+ * use one value for both, so they can never differ. These are the same
+ * branches buildTrapVisitSubmission uses above.
+ */
+export const findTrapVisitDateMismatches = (
+  args: Omit<Parameters<typeof buildTrapVisitSubmission>[0], 'tabId'> & {
+    tabIds: string[]
+    tabState?: any
+  }
+): TrapVisitDateMismatch[] => {
+  const { tabIds, tabState, ...builderArgs } = args
+  const mismatches: TrapVisitDateMismatch[] = []
+
+  tabIds.forEach(tabId => {
+    const combined = {
+      ...(builderArgs.trapOperationsState?.[tabId]?.values ?? {}),
+      ...(builderArgs.trapPostProcessingState?.[tabId]?.values ?? {}),
+    }
+    if (combined.trapVisitTime || combined.sampleTime || combined.arrivalTime) {
+      return
+    }
+
+    const { trapVisitTimeStart, trapVisitTimeEnd } = buildTrapVisitSubmission({
+      ...builderArgs,
+      tabId,
+    })
+    if (!trapVisitTimeStart || !trapVisitTimeEnd) return
+
+    const start = new Date(trapVisitTimeStart)
+    const end = new Date(trapVisitTimeEnd)
+    if (isNaN(start.getTime()) || isNaN(end.getTime())) return
+
+    const sameDate =
+      start.getFullYear() === end.getFullYear() &&
+      start.getMonth() === end.getMonth() &&
+      start.getDate() === end.getDate()
+    if (sameDate) return
+
+    mismatches.push({
+      tabId,
+      trapName:
+        builderArgs.visitSetupState?.[tabId]?.values?.trapName ||
+        tabState?.tabs?.[tabId]?.name ||
+        'Trap',
+      start,
+      end,
+    })
+  })
+
+  return mismatches
+}
+
+export type MultiTabDateMismatch = {
+  field: 'trapVisitTimeStart' | 'trapVisitTimeEnd'
+  traps: { tabId: string; trapName: string; date: Date }[]
+}
+
+/**
+ * For a visit with more than one trap (tab), returns each time field whose
+ * calendar date (local time) differs between traps. All traps in one visit
+ * are expected to share dates, so a difference usually means one tab's
+ * picker was mis-set. Checks every program type, and skips traps with no
+ * value for a field.
+ */
+export const findMultiTabDateMismatches = (
+  args: Omit<Parameters<typeof buildTrapVisitSubmission>[0], 'tabId'> & {
+    tabIds: string[]
+    tabState?: any
+  }
+): MultiTabDateMismatch[] => {
+  const { tabIds, tabState, ...builderArgs } = args
+  if (tabIds.length < 2) return []
+
+  const payloads = tabIds.map(tabId => ({
+    tabId,
+    trapName:
+      builderArgs.visitSetupState?.[tabId]?.values?.trapName ||
+      tabState?.tabs?.[tabId]?.name ||
+      'Trap',
+    submission: buildTrapVisitSubmission({ ...builderArgs, tabId }),
+  }))
+
+  const fields: MultiTabDateMismatch['field'][] = [
+    'trapVisitTimeStart',
+    'trapVisitTimeEnd',
+  ]
+
+  return fields.flatMap(field => {
+    const traps = payloads
+      .map(({ tabId, trapName, submission }) => ({
+        tabId,
+        trapName,
+        date: submission[field] ? new Date(submission[field]) : null,
+      }))
+      .filter(
+        (trap): trap is { tabId: string; trapName: string; date: Date } =>
+          !!trap.date && !isNaN(trap.date.getTime())
+      )
+
+    const distinctDates = new Set(traps.map(({ date }) => date.toDateString()))
+    return distinctDates.size > 1 ? [{ field, traps }] : []
+  })
+}
+
 const findCrewIdsFromSelectedCrewNames = (
   selectedCrewNames: Array<string>,
   visitSetupDefaultState: any

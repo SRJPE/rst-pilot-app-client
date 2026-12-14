@@ -1,6 +1,3 @@
-import type { batchCountI } from '@/src/redux/reducers/formSlices/batchCountSlice'
-import { InitialStateI } from '@/src/redux/reducers/formSlices/fishInputSlice'
-import { TabStateI } from '@/src/redux/reducers/formSlices/tabSlice'
 import { RootState } from '@/src/redux/store'
 
 import {
@@ -8,7 +5,6 @@ import {
   Center,
   HStack,
   Icon,
-  NativeBaseProvider,
   ScrollView,
   Text,
   useColorModeValue,
@@ -16,10 +12,10 @@ import {
 } from 'native-base'
 import { MaterialIcons } from '@expo/vector-icons'
 import React, {
-  ComponentType,
   memo,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useCallback,
 } from 'react'
@@ -30,7 +26,17 @@ import { connect, useSelector, shallowEqual } from 'react-redux'
 import MultiSpeciesChartTab from './MultiSpeciesChartTab'
 
 type TabNavigationRoute = { key: string; title: string }
-type TabAcc = { [key: string]: ComponentType<unknown> }
+
+const EMPTY_OBJ: Record<string, any> = {}
+const EMPTY_ARR: string[] = []
+
+const shallowArrayEqual = (a: any[], b: any[]) => {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
 
 const initialLayout = {
   width: Dimensions.get('window').width,
@@ -58,29 +64,29 @@ function groupForkLengthsBySpecies(
 }
 
 const MultiSpeciesBatchChart = ({
-  batchCountStore,
-  tabSlice,
-  speciesRadioValue,
+  forkLengths = EMPTY_OBJ,
+  selectedSpecies = EMPTY_ARR,
+  activeTabId,
+  activeTabName,
   setSpeciesRadioValue,
   tabIndex,
   setTabIndex,
-  fishInputSlice,
-  fishMeasureCounts = {},
-  fishMeasureProtocol = {},
+  fishMeasureCounts = EMPTY_OBJ,
+  fishMeasureProtocol = EMPTY_OBJ,
   onAddSpeciesPress,
 }: {
   tabIndex: number
   setTabIndex: (index: number) => void
   speciesRadioValue: string
   setSpeciesRadioValue: (value: string) => void
-  batchCountStore: batchCountI
-  tabSlice: TabStateI
-  fishInputSlice: InitialStateI
+  forkLengths?: Record<string, any>
+  selectedSpecies?: string[]
+  activeTabId: string
+  activeTabName: string
   fishMeasureCounts?: Record<string, any>
   fishMeasureProtocol?: Record<any, any>
   onAddSpeciesPress?: () => void
 }) => {
-  const activeTabId = tabSlice?.activeTabId || 'placeholderId'
 
   const getRows = (activeSpeciesTab: string) => {
     const individualFish = combinedFishObj?.[activeSpeciesTab]?.filter(
@@ -114,15 +120,6 @@ const MultiSpeciesBatchChart = ({
     return runs
   }, [fallToggle, lateFallToggle, springToggle, winterToggle, hybridToggle])
 
-  const forkLengths = useMemo(
-    () => batchCountStore?.forkLengths || {},
-    [batchCountStore?.forkLengths]
-  )
-  const selectedSpecies = useMemo(
-    () => batchCountStore?.batchCharacteristics?.multiSpecies || [],
-    [batchCountStore?.batchCharacteristics?.multiSpecies]
-  )
-
   const groupedPreviouslyEnteredFish = useMemo(
     () => groupForkLengthsBySpecies(previouslyEnteredFishStore),
     [previouslyEnteredFishStore]
@@ -133,6 +130,10 @@ const MultiSpeciesBatchChart = ({
     [forkLengths]
   )
 
+  // Reuse a species' previous array when its fish haven't changed, so a tap
+  // only re-renders the grid of the species it added to: the other species'
+  // tabs stay mounted in the TabView and are memoized on this array.
+  const stableFishCacheRef = useRef<Record<string, any[]>>({})
   const combinedFishObj = useMemo(() => {
     const combined: Record<string, any[]> = {}
     for (const key in groupedPreviouslyEnteredFish) {
@@ -143,8 +144,32 @@ const MultiSpeciesBatchChart = ({
     for (const key in groupedForkLengths) {
       combined[key] = (combined[key] || []).concat(groupedForkLengths[key])
     }
+    const prev = stableFishCacheRef.current
+    for (const key in combined) {
+      if (prev[key] && shallowArrayEqual(prev[key], combined[key])) {
+        combined[key] = prev[key]
+      }
+    }
+    stableFishCacheRef.current = combined
     return combined
   }, [groupedForkLengths, groupedPreviouslyEnteredFish])
+
+  // Measured / plus counts per species in one pass, passed down as numbers.
+  const countsBySpecies = useMemo(() => {
+    const counts: Record<string, { measured: number; plus: number }> = {}
+    for (const species of selectedSpecies) {
+      counts[species] = { measured: 0, plus: 0 }
+    }
+    for (const [key, val] of Object.entries(fishMeasureCounts)) {
+      for (const species of selectedSpecies) {
+        if (key === species || key.startsWith(species + ' - ')) {
+          counts[species].measured += Number(val?.individualCount) || 0
+          counts[species].plus += Number(val?.plusCount) || 0
+        }
+      }
+    }
+    return counts
+  }, [fishMeasureCounts, selectedSpecies])
 
   const activeSpeciesTab = routes[tabIndex]?.title
 
@@ -158,14 +183,14 @@ const MultiSpeciesBatchChart = ({
     ({ route }: { route: TabNavigationRoute }) => (
       <MultiSpeciesChartTab
         species={route.title}
-        activeTab={route.key}
-        combinedFishObj={combinedFishObj}
-        fishMeasureCounts={fishMeasureCounts}
-        fishMeasureProtocol={fishMeasureProtocol}
+        fish={combinedFishObj[route.title]}
+        protocolSlots={fishMeasureProtocol[route.title] || 50}
+        measuredCount={countsBySpecies[route.title]?.measured ?? 0}
+        plusCount={countsBySpecies[route.title]?.plus ?? 0}
         activeRuns={activeRuns}
       />
     ),
-    [combinedFishObj, fishMeasureCounts, fishMeasureProtocol, activeRuns]
+    [combinedFishObj, countsBySpecies, fishMeasureProtocol, activeRuns]
   )
 
   // ✅ Memoized renderTabBar
@@ -339,7 +364,7 @@ const MultiSpeciesBatchChart = ({
         </HStack>
       </HStack>
       {activeSpeciesTab?.toLocaleLowerCase()?.includes('chinook') &&
-        !tabSlice?.tabs?.[activeTabId]?.name
+        !activeTabName
           .toLowerCase()
           .includes('butte') && (
           <Box px='2%' mb={3} w='100%'>
@@ -426,10 +451,14 @@ const MultiSpeciesBatchChart = ({
   )
 }
 
-const mapStateToProps = (state: RootState) => ({
-  tabSlice: state.tabSlice,
-  batchCountStore: state.batchCount,
-  fishInputSlice: state.fishInput,
-})
+const mapStateToProps = (state: RootState) => {
+  const activeTabId = state.tabSlice?.activeTabId || 'placeholderId'
+  return {
+    activeTabId,
+    activeTabName: state.tabSlice?.tabs?.[activeTabId]?.name ?? '',
+    forkLengths: state.batchCount?.forkLengths,
+    selectedSpecies: state.batchCount?.batchCharacteristics?.multiSpecies,
+  }
+}
 
 export default connect(mapStateToProps)(memo(MultiSpeciesBatchChart))

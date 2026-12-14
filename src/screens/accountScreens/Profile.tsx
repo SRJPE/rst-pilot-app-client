@@ -19,7 +19,7 @@ import {
   VStack,
 } from 'native-base'
 import React, { useEffect, useState } from 'react'
-import { connect, useDispatch } from 'react-redux'
+import { connect, useDispatch, useSelector } from 'react-redux'
 import AddNewUserModalContent from '../../components/profile/AddNewUserModalContent'
 import EditAccountInfoModalContent from '../../components/profile/EditAccountInfoModalContent'
 import CustomModal from '../../components/Shared/CustomModal'
@@ -64,6 +64,11 @@ const Profile = ({
   dropdownValues: any
 }) => {
   const dispatch = useDispatch<AppDispatch>()
+  // Logging out clears all saved data on the device, including a trap visit
+  // in progress, so say so in the confirmation.
+  const hasVisitInProgress = useSelector(
+    (state: RootState) => Object.keys(state.tabSlice?.tabs ?? {}).length > 0
+  )
   const [logoutModalOpen, setLogoutModalOpen] = useState<boolean>(false)
   const [selectedMonitoringProgramInfo, setSelectedMonitoringProgramInfo] =
     useState<MonitoringProgram | null>(null)
@@ -380,7 +385,7 @@ const Profile = ({
       <CustomModal
         isOpen={logoutModalOpen}
         closeModal={() => setLogoutModalOpen(false)}
-        height={175}
+        height={hasVisitInProgress ? 'auto' : 175}
         width={500}
         size='md'
         style={{
@@ -391,7 +396,12 @@ const Profile = ({
       >
         <ConfirmationModalContent
           modalHeader=' Are you sure you want to log out?'
-          modalText='When logged out you will not have access to saved content when offline.'
+          height={hasVisitInProgress ? 'auto' : '175'}
+          modalText={
+            hasVisitInProgress
+              ? 'You have a trap visit in progress. Logging out will permanently delete it. When logged out you will not have access to saved content when offline.'
+              : 'When logged out you will not have access to saved content when offline.'
+          }
           handlePressCancel={() => setLogoutModalOpen(false)}
           handlePressConfirm={() => {
             // clear cache on sign out to ensure no data from previous user is cached

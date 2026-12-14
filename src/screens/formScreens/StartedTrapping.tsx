@@ -33,6 +33,8 @@ import {
 import { buildTrapVisitEnvironmentalForProgram } from '../../utils/helpers/trapVisitEnvironmental'
 import { saveDraftForTab } from '../../redux/reducers/formSlices/pendingVisitDraftsSlice'
 import { resolveSubmissionTrapLocationId } from '../../utils/helpers/deriveTrapLocationId'
+import { flushPersistedState } from '../../utils/persistence'
+import { reportError } from '../../utils/observe'
 
 const mapStateToProps = (state: RootState) => {
   return {
@@ -108,7 +110,7 @@ const StartedTrapping = ({
     })
   }
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (hasSubmittedRef.current) return // If already submitted, return early
     try {
       saveTrapVisits()
@@ -116,7 +118,14 @@ const StartedTrapping = ({
         snapshotPendingDrafts()
       } catch (draftError) {
         console.log('snapshotPendingDrafts error (non-fatal): ', draftError)
+        reportError(draftError)
       }
+      // Make sure the visit has reached disk in the post bundler (and the
+      // drafts snapshot) before the form slices are cleared. Otherwise a crash
+      // between the two writes could save the cleared form without the
+      // submission. If saving above throws, we never get here and nothing is
+      // reset.
+      await flushPersistedState()
       resetAllFormSlices()
 
       hasSubmittedRef.current = true // Set submitted state to true
@@ -143,6 +152,7 @@ const StartedTrapping = ({
       }
     } catch (error) {
       console.log('submit error: ', error)
+      reportError(error)
     }
   }
 

@@ -1,6 +1,9 @@
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
 import FishInput from '../screens/formScreens/FishInput'
-import { useSelector } from 'react-redux'
+import { useDispatch, useSelector, useStore } from 'react-redux'
+import { useEffect, useState } from 'react'
+import { updateActiveStep } from '../redux/reducers/formSlices/navigationSlice'
+import { getTrapVisitResumeRoute } from '../utils/trapVisitResume'
 import FishProcessing from '../screens/formScreens/FishProcessing'
 import VisitSetup from '../screens/formScreens/VisitSetup'
 import TrapOperations from '../screens/formScreens/TrapOperations'
@@ -21,6 +24,7 @@ import { VStack } from 'native-base'
 import FishHolding from '../screens/formScreens/FishHolding'
 import TabBar from '../components/form/TabBar'
 import LoadingScreen from '../components/Shared/LoadingScreen'
+import { logEvent } from '../utils/observe'
 
 const FormStack = createNativeStackNavigator()
 
@@ -29,9 +33,27 @@ function FormStackNavigation() {
   const fishInputModalOpen = useSelector(
     (state: any) => state?.fishInput?.modalOpen
   )
+  const dispatch = useDispatch()
+  const store = useStore()
+  // Computed once: the initial route only matters on the first mount.
+  const [resumeRoute] = useState(() =>
+    getTrapVisitResumeRoute(store.getState())
+  )
+
+  useEffect(() => {
+    // Keep the progress header in step with the screen we reopened on.
+    const currentStep = (store.getState() as any)?.navigation?.activeStep
+    if (currentStep !== resumeRoute.step) {
+      dispatch(updateActiveStep(resumeRoute.step))
+    }
+    if (resumeRoute.step > 1) {
+      logEvent('trap_visit.resumed', { routeName: resumeRoute.routeName })
+    }
+  }, [])
+
   return (
     <FormStack.Navigator
-      initialRouteName='Visit Setup'
+      initialRouteName={resumeRoute.routeName}
       screenOptions={{
         header: props => (
           <VStack>

@@ -1,81 +1,107 @@
 import { Box, Center, HStack, Text } from 'native-base'
-import { useMemo } from 'react'
-import { FlatList } from 'react-native'
-import { FishDetailPopover } from '@/src/components/form/batchCount/FishDetailPopover'
+import React, { memo, useCallback, useMemo, useState } from 'react'
+import {
+  StyleSheet,
+  Text as RNText,
+  TouchableOpacity,
+  View,
+} from 'react-native'
 import { useDispatch } from 'react-redux'
+import {
+  FishCellData,
+  FishDetailModal,
+} from '@/src/components/form/batchCount/FishDetailPopover'
 import { removeForkLengthByUID } from '@/src/redux/reducers/formSlices/batchCountSlice'
 
-const DEFAULT_CELL = {
-  forkLength: null,
-  dead: false,
-  existingMark: false,
-  fishConditions: [],
-  lifeStage: null,
-  runDefinition: null,
-  species: '',
-  taxonCode: null,
-  uid: null,
-}
+const COLUMNS = 10
+const EMPTY_FISH: any[] = []
 
-const TOTAL_SLOTS = 50
+// Plain RN views (not native-base) on purpose: there's one cell per fish plus
+// empty slots, and native-base resolves styles on every render, which made each
+// fork length tap slower as the grid filled up.
+// Static style objects only: babel compiles JSX through NativeWind, which drops
+// function styles like Pressable's style={({ pressed }) => ...}. A cell then
+// loses its width and border and stretches across the row.
+const FishCell = memo(
+  ({
+    cellData,
+    onPress,
+  }: {
+    cellData: FishCellData
+    onPress: (cellData: FishCellData) => void
+  }) => (
+    <View style={styles.cell}>
+      <TouchableOpacity
+        style={styles.filledCell}
+        activeOpacity={0.5}
+        onPress={() => onPress(cellData)}
+      >
+        <View style={cellData.dead ? styles.deadCellInner : styles.cellInner}>
+          <RNText style={styles.cellText}>{cellData.forkLength || ''}</RNText>
+          {cellData.eggs && <RNText style={styles.flagText}>E</RNText>}
+          {cellData.milting && <RNText style={styles.flagText}>M</RNText>}
+        </View>
+      </TouchableOpacity>
+    </View>
+  )
+)
+
+const EmptyCell = memo(() => <View style={styles.cell} />)
 
 type Props = {
-  slots?: Array<{ index: number; cellData: any }> // kept for backward compat
   species: string
-  activeTab: string
-  combinedFishObj: Record<string, any[]>
-  fishMeasureCounts: Record<string, any>
-  fishMeasureProtocol: Record<string, any>
+  fish: any[]
+  protocolSlots: number
+  measuredCount: number
+  plusCount: number
   activeRuns: string[]
-  // legacy props - no longer used, kept so callers don't break at compile time
-  currentSpeciesPlusCount?: string
-  currentSpeciesMeasuredCount?: string
 }
 
 const MultiSpeciesChartTab = ({
-  activeTab,
   species,
-  combinedFishObj,
-  fishMeasureCounts,
-  fishMeasureProtocol,
+  fish = EMPTY_FISH,
+  protocolSlots,
+  measuredCount,
+  plusCount,
   activeRuns,
 }: Props) => {
   const dispatch = useDispatch()
+  const [selectedCell, setSelectedCell] = useState<FishCellData | null>(null)
 
-  const slots = useMemo(() => {
+  const rows = useMemo(() => {
     const isChinook = species.toLowerCase().includes('chinook')
-    const allFish = combinedFishObj[species] || []
-    const individualFish = allFish.filter((item: any) => !item.plusCount)
-    const rows = Math.ceil(individualFish.length / 10) || 1
+    const individualFish = fish.filter((item: any) => !item.plusCount)
+    const filledRows = Math.ceil(individualFish.length / COLUMNS) || 1
+    const slotCount = Math.max(protocolSlots, filledRows * COLUMNS)
 
-    let protocolSlots = fishMeasureProtocol[species] || TOTAL_SLOTS
-    if (rows * 10 > protocolSlots) {
-      protocolSlots = rows * 10
-    }
-
-    let fishCellData = individualFish
-    if (isChinook) {
-      fishCellData =
-        individualFish.filter(
+    const fishCellData = isChinook
+      ? individualFish.filter(
           (item: any) =>
             activeRuns.includes(item.runDefinition) ||
             activeRuns.includes(item.run)
-        ) || []
+        )
+      : individualFish
+
+    const result: Array<Array<FishCellData | null>> = []
+    for (let i = 0; i < slotCount; i += COLUMNS) {
+      const row: Array<FishCellData | null> = []
+      for (let j = i; j < i + COLUMNS; j++) {
+        const cell = fishCellData[j]
+        row.push(cell?.forkLength ? cell : null)
+      }
+      result.push(row)
     }
+    return result
+  }, [fish, species, protocolSlots, activeRuns])
 
-    return Array.from({ length: protocolSlots }, (_, i) => ({
-      index: i,
-      cellData: fishCellData[i] || DEFAULT_CELL,
-    }))
-  }, [combinedFishObj, species, fishMeasureProtocol, activeRuns])
+  const closeDetail = useCallback(() => setSelectedCell(null), [])
 
-  const sumForSpecies = (field: 'individualCount' | 'plusCount') =>
-    Object.entries(fishMeasureCounts)
-      .filter(([key]) => key === species || key.startsWith(species + ' - '))
-      .reduce((sum, [, val]) => sum + (Number(val[field]) || 0), 0)
-
-  const measuredCount = String(sumForSpecies('individualCount'))
-  const plusCount = String(sumForSpecies('plusCount'))
+  const removeSelected = useCallback(() => {
+    if (selectedCell?.uid) {
+      dispatch(removeForkLengthByUID(selectedCell.uid))
+    }
+    setSelectedCell(null)
+  }, [dispatch, selectedCell])
 
   return (
     <Box
@@ -88,7 +114,7 @@ const MultiSpeciesChartTab = ({
       borderRadius={15}
       overflow='hidden'
     >
-      {Array.from({ length: 10 }).map((_, i) => {
+      {Array.from({ length: COLUMNS }).map((_, i) => {
         return (
           <Box
             key={i}
@@ -99,7 +125,7 @@ const MultiSpeciesChartTab = ({
             background='gray.200'
             style={{
               borderTopLeftRadius: i === 0 ? 15 : 0,
-              borderTopRightRadius: i === 9 ? 15 : 0,
+              borderTopRightRadius: i === COLUMNS - 1 ? 15 : 0,
             }}
           >
             <Center h={'full'} w={'full'}>
@@ -111,34 +137,21 @@ const MultiSpeciesChartTab = ({
         )
       })}
 
-      <FlatList
-        data={slots}
-        keyExtractor={item => item.cellData.uid ?? `slot-${item.index}`}
-        numColumns={10}
-        scrollEnabled={false}
-        style={{ width: '100%' }}
-        renderItem={({ item }) => {
-          const { cellData, index } = item
-          return cellData.forkLength ? (
-            <Box width={'10%'} h={50} position='relative'>
-              <FishDetailPopover
-                cellData={cellData}
-                onRemove={
-                  cellData.uid
-                    ? () => dispatch(removeForkLengthByUID(cellData.uid))
-                    : undefined
-                }
+      {rows.map((row, rowIdx) => (
+        <View key={rowIdx} style={styles.row}>
+          {row.map((cell, colIdx) =>
+            cell ? (
+              <FishCell
+                key={cell.uid ?? `${rowIdx}-${colIdx}`}
+                cellData={cell}
+                onPress={setSelectedCell}
               />
-            </Box>
-          ) : (
-            <Box width={'10%'} h={50}>
-              <Center borderWidth={1} h='full' w='full' background='white'>
-                <Text fontSize={18}>{''}</Text>
-              </Center>
-            </Box>
-          )
-        }}
-      />
+            ) : (
+              <EmptyCell key={`empty-${rowIdx}-${colIdx}`} />
+            )
+          )}
+        </View>
+      ))}
 
       <HStack
         w='full'
@@ -154,16 +167,69 @@ const MultiSpeciesChartTab = ({
         <Text fontSize={18} p={3} display='flex'>
           <Text bold>Measured Count:</Text>
           <Text> </Text>
-          <Text>{measuredCount}</Text>
+          <Text>{String(measuredCount)}</Text>
         </Text>
         <Text fontSize={18} p={3} display='flex'>
           <Text bold>Plus Count:</Text>
           <Text> </Text>
-          <Text>{plusCount}</Text>
+          <Text>{String(plusCount)}</Text>
         </Text>
       </HStack>
+
+      <FishDetailModal
+        cellData={selectedCell}
+        onClose={closeDetail}
+        onRemove={selectedCell?.uid ? removeSelected : undefined}
+      />
     </Box>
   )
 }
 
-export default MultiSpeciesChartTab
+const styles = StyleSheet.create({
+  row: {
+    width: '100%',
+    flexDirection: 'row',
+  },
+  cell: {
+    width: '10%',
+    height: 50,
+    borderWidth: 1,
+    borderColor: '#000',
+    backgroundColor: '#fff',
+  },
+  filledCell: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cellInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '90%',
+    height: 40,
+  },
+  deadCellInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '90%',
+    height: 40,
+    borderWidth: 2,
+    borderRadius: 20,
+    borderColor: '#000',
+  },
+  cellText: {
+    fontSize: 18,
+    color: '#000',
+  },
+  flagText: {
+    fontSize: 12,
+    color: '#000',
+    alignSelf: 'flex-start',
+    marginLeft: 4,
+    marginTop: 4,
+  },
+})
+
+export default memo(MultiSpeciesChartTab)

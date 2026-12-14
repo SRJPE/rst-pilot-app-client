@@ -523,14 +523,41 @@ const AccordionListItem = ({
 
   let fieldValue = sectionValues[field]
 
-  if (sectionValues[field] instanceof Date) {
-    fieldValue = fieldValue.toLocaleString()
+  // Always end up with a string or number. Anything else rendered inside
+  // <Text> (a plain object, or an array of objects) throws in release and
+  // crashes the app, which the user sees as the app restarting on the review
+  // screen. Values restored from storage are JSON, so dates arrive here as
+  // ISO strings, not Date objects.
+  const isoDatePattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/
+  const stringifySafely = (value: any) => {
+    try {
+      return JSON.stringify(value)
+    } catch {
+      return String(value)
+    }
+  }
+  if (fieldValue instanceof Date) {
+    fieldValue = isNaN(fieldValue.getTime()) ? '' : fieldValue.toLocaleString()
+  } else if (
+    typeof fieldValue === 'string' &&
+    isoDatePattern.test(fieldValue)
+  ) {
+    const parsed = new Date(fieldValue)
+    if (!isNaN(parsed.getTime())) fieldValue = parsed.toLocaleString()
   } else if (typeof fieldValue === 'boolean') {
     fieldValue = fieldValue ? 'Yes' : 'No'
-  } else if (Array.isArray(sectionValues[field])) {
-    if (sectionValues[field].length) {
-      fieldValue = fieldValue.join(', ')
-    }
+  } else if (Array.isArray(fieldValue)) {
+    fieldValue = fieldValue.length
+      ? fieldValue
+          .map((item: any) =>
+            item !== null && typeof item === 'object'
+              ? stringifySafely(item)
+              : String(item)
+          )
+          .join(', ')
+      : ''
+  } else if (fieldValue !== null && typeof fieldValue === 'object') {
+    fieldValue = stringifySafely(fieldValue)
   }
 
   const unitValue = getUnitAbbreviation({

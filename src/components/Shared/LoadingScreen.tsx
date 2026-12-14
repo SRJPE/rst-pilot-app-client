@@ -47,7 +47,9 @@ const LoadingScreen = ({ navigation }: LoadingScreenProps) => {
 
   const loader = async (process: any, callback: () => void) => {
     try {
-      process()
+      // Await so async processes (e.g. a submit that flushes storage before
+      // clearing the form) finish before the callback navigates away.
+      await process()
       callback()
     } catch (err) {
       console.log('hit load error, ', err)

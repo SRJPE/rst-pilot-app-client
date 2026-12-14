@@ -16,7 +16,8 @@ import { Entypo } from '@expo/vector-icons'
 import { getVisitSetupDefaults } from '../redux/reducers/visitSetupDefaults'
 import { fetchPreviousTrapAndCatch } from '../redux/reducers/postSlices/trapVisitFormPostBundler'
 import { RootState, AppDispatch } from '../redux/store'
-import { connect, useDispatch, useSelector } from 'react-redux'
+import { connect, useDispatch, useSelector, useStore } from 'react-redux'
+import { openTrapVisitForm } from '../utils/trapVisitResume'
 import { getUserPrograms } from '../redux/reducers/userCredentialsSlice'
 import AlertDialog from '../components/Shared/AlertDialog'
 import {
@@ -81,6 +82,15 @@ const Home = ({
     [] as any[]
   )
   const dispatch = useDispatch<AppDispatch>()
+  const store = useStore()
+  // A trap visit that was started but not submitted, e.g. one interrupted
+  // by an app restart. Shown as a banner so it's easy to pick back up.
+  const visitInProgressTrapNames = useSelector((state: RootState) =>
+    Object.values(state.tabSlice?.tabs ?? {})
+      .map((tab: any) => tab?.name)
+      .filter(Boolean)
+      .join(', ')
+  )
 
   const connectivityState = useSelector((state: any) => state.connectivity)
   // redux-persist injects a `_persist` metadata key alongside real tabId keys
@@ -212,6 +222,37 @@ const Home = ({
           }}
         />
       </View>
+      {visitInProgressTrapNames ? (
+        <Pressable
+          onPress={() =>
+            openTrapVisitForm({
+              navigation,
+              dispatch,
+              state: store.getState(),
+            })
+          }
+          bg='primary'
+          borderRadius={8}
+          paddingX={8}
+          paddingY={4}
+          marginX={10}
+          alignSelf='stretch'
+        >
+          <HStack justifyContent='space-between' alignItems='center'>
+            <VStack flexShrink={1}>
+              <Text color='white' fontSize={22} bold>
+                Trap visit in progress
+              </Text>
+              <Text color='white' fontSize={18}>
+                {visitInProgressTrapNames}
+              </Text>
+            </VStack>
+            <Text color='white' fontSize={22} bold>
+              Resume
+            </Text>
+          </HStack>
+        </Pressable>
+      ) : null}
       <AppLogo imageSize={400} />
       <Heading fontWeight={300} fontSize={50}>
         Welcome!

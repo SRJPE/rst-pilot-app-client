@@ -8,6 +8,8 @@ type Props = {
   confirmButtonLabel?: string
   handlePressCancel?: () => void
   handlePressConfirm?: () => void
+  // Defaults to the original fixed height. Pass 'auto' for longer text.
+  height?: number | string
 }
 
 const ConfirmationModalContent = ({
@@ -17,9 +19,10 @@ const ConfirmationModalContent = ({
   confirmButtonLabel = 'Confirm',
   handlePressCancel,
   handlePressConfirm,
+  height = '175',
 }: Props) => {
   return (
-    <Box display='flex' height='175' paddingX={10} paddingY={5}>
+    <Box display='flex' height={height} paddingX={10} paddingY={5}>
       <Text textAlign='center' fontSize='lg' bold marginBottom={1}>
         {modalHeader}
       </Text>

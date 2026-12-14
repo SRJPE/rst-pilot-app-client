@@ -72,7 +72,7 @@ const MultiSpecies = ({
   batchCountStore,
   trapOperationsStore,
   dropdownsStore,
-  fishInputSlice,
+  activeFishStore,
   visitSetupDefaults,
   selectedProgramId,
   visitSetupState,
@@ -82,7 +82,7 @@ const MultiSpecies = ({
   batchCountStore: any
   trapOperationsStore: any
   dropdownsStore: any
-  fishInputSlice: any
+  activeFishStore: Record<string, any> | null
   visitSetupDefaults: any
   selectedProgramId: number | null
   visitSetupState: any
@@ -130,10 +130,6 @@ const MultiSpecies = ({
   const [FC1Toggle, setFC1Toggle] = useState(false as boolean)
   const [FC2Toggle, setFC2Toggle] = useState(false as boolean)
   const [FC3Toggle, setFC3Toggle] = useState(false as boolean)
-  const [totalCatchCount, setTotalCatchCount] = useState(0 as number)
-  const [combinedFishMeasureCounts, setCombinedFishMeasureCounts] = useState(
-    {} as Record<string, any>
-  )
   const [fishMeasureMetModalOpen, setFishMeasureMetModalOpen] = useState(
     false as boolean
   )
@@ -163,7 +159,6 @@ const MultiSpecies = ({
   // Pre-compute combined fish store and measure counts once - independent of
   // speciesRadioValue so switching species tabs doesn't trigger a full rebuild.
   const combinedFishData = useMemo(() => {
-    const activeTabId = tabSlice.activeTabId
     const batchCountFishStore = Object.values(
       batchCountStore?.forkLengths || {}
     ).map((flObj: any) => ({
@@ -175,8 +170,7 @@ const MultiSpecies = ({
       plusCount: flObj?.plusCount || false,
     }))
 
-    const existingFishStore =
-      (activeTabId ? fishInputSlice[activeTabId]?.fishStore : null) ?? {}
+    const existingFishStore = activeFishStore ?? {}
     const combined: Record<string, any> = { ...existingFishStore }
 
     let total = Object.values(existingFishStore).reduce(
@@ -195,11 +189,10 @@ const MultiSpecies = ({
       totalCatchCount: total,
       fishMeasureCounts: getFishMeasureCounts(combined),
     }
-  }, [
-    batchCountStore.forkLengths,
-    fishInputSlice[tabSlice.activeTabId ?? '']?.fishStore,
-    tabSlice.activeTabId,
-  ])
+  }, [batchCountStore.forkLengths, activeFishStore])
+
+  const totalCatchCount = combinedFishData.totalCatchCount
+  const combinedFishMeasureCounts = combinedFishData.fishMeasureCounts
 
   const { tabId, batchCharacteristics, forkLengths } = batchCountStore
   const { multiSpecies, fishConditions, existingMarks, adiposeClipped } =
@@ -212,12 +205,6 @@ const MultiSpecies = ({
         .filter((c): c is string => c !== null),
     [FC1Toggle, FC2Toggle, FC3Toggle, fishConditions]
   )
-
-  // Sync pre-computed values into state (avoids redundant setState on species switch)
-  useEffect(() => {
-    setTotalCatchCount(combinedFishData.totalCatchCount)
-    setCombinedFishMeasureCounts(combinedFishData.fishMeasureCounts)
-  }, [combinedFishData])
 
   useEffect(() => {
     if (!isFocused) {
@@ -408,7 +395,6 @@ const MultiSpecies = ({
       if (
         currentRoute?.name !== 'Multi Species' ||
         !tabSlice?.activeTabId ||
-        !fishInputSlice ||
         multiSpeciesModalOpen
       ) {
         setFishMeasureMetModalOpen(false)
@@ -482,6 +468,25 @@ const MultiSpecies = ({
   const showMiltingToggle = programFormFieldsObj?.['milting']
 
   const showEggsToggle = !!programFormFieldsObj?.['eggs']
+
+  const openAddSpeciesModal = useCallback(
+    () => setAddSpeciesModalOpen(true),
+    []
+  )
+
+  const handleSpeciesRadioChange = useCallback(
+    (nextValue: string) => {
+      setSpeciesRadioValue(nextValue)
+      const idx = multiSpecies?.indexOf(nextValue) ?? -1
+      setTabIndex(idx >= 0 ? idx : 0)
+    },
+    [multiSpecies]
+  )
+
+  const taxonCode = useMemo(
+    () => findTaxonCode(speciesRadioValue, reorderedTaxon),
+    [speciesRadioValue, reorderedTaxon]
+  )
 
   const buttonNav = (screenName: string) => {
     // @ts-ignore
@@ -561,7 +566,7 @@ const MultiSpecies = ({
               fishMeasureProtocol={
                 route.params?.fishMeasureProtocol ?? EMPTY_FISH_MEASURE_PROTOCOL
               }
-              onAddSpeciesPress={() => setAddSpeciesModalOpen(true)}
+              onAddSpeciesPress={openAddSpeciesModal}
             />
             <VStack space={3}>
               <>
@@ -573,11 +578,7 @@ const MultiSpecies = ({
                   <VStack>
                     <RadioGroup
                       value={speciesRadioValue}
-                      onChange={nextValue => {
-                        setSpeciesRadioValue(nextValue)
-                        const idx = multiSpecies?.indexOf(nextValue) ?? -1
-                        setTabIndex(idx >= 0 ? idx : 0)
-                      }}
+                      onChange={handleSpeciesRadioChange}
                     >
                       <Box
                         style={{
@@ -857,7 +858,7 @@ const MultiSpecies = ({
                     handleToggles={handleToggles}
                     activeTabId={tabSlice.activeTabId}
                     species={speciesRadioValue}
-                    taxonCode={findTaxonCode(speciesRadioValue, reorderedTaxon)}
+                    taxonCode={taxonCode}
                     ladObject={ladObject}
                     miltingToggle={miltingToggle}
                     eggsToggle={eggsToggle}
@@ -994,7 +995,9 @@ const mapStateToProps = (state: RootState) => {
     batchCountStore: state.batchCount,
     trapOperationsStore: state.trapOperations,
     dropdownsStore: state.dropdowns,
-    fishInputSlice: state.fishInput,
+    activeFishStore: state.tabSlice.activeTabId
+      ? (state.fishInput as any)[state.tabSlice.activeTabId]?.fishStore ?? null
+      : null,
     visitSetupDefaults: state.visitSetupDefaults,
     selectedProgramId:
       state.visitSetup[state.tabSlice.activeTabId ?? 'placeholderId']?.values

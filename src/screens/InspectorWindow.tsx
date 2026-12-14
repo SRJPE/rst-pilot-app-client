@@ -1,7 +1,10 @@
 import React, { useState, useEffect } from 'react'
 import { Button, Divider, Icon, ScrollView, Text, View } from 'native-base'
 import { AppDispatch, RootState, persistor } from '../redux/store'
-import { connect, useDispatch } from 'react-redux'
+import { connect, useDispatch, useSelector } from 'react-redux'
+import { Alert } from 'react-native'
+import { store } from '../redux/store'
+import { restoreTrapVisitBackup } from '../utils/recoveryBackup'
 import { startCase } from 'lodash'
 import * as Clipboard from 'expo-clipboard'
 import Constants from 'expo-constants'
@@ -71,6 +74,7 @@ interface RowComponentI {
 
 const Debug = (props: DebugPropsI) => {
   const dispatch = useDispatch<AppDispatch>()
+  const recoveryBackup = useSelector((state: RootState) => state.recoveryBackup)
   const [logState, setLogState] = useState({
     addGeneticSamples: '',
     addMarksOrTags: '',
@@ -219,6 +223,43 @@ const Debug = (props: DebugPropsI) => {
         Currently connected to:{' '}
         {Constants.expoConfig?.extra?.EXPO_PUBLIC_BASE_URL}
       </Text>
+      {recoveryBackup?.snapshot ? (
+        <Button
+          bgColor='#007C7C'
+          shadow={'7'}
+          marginTop={'5'}
+          onPress={() =>
+            Alert.alert(
+              'Restore discarded trap visit?',
+              `Brings back the trap visit backed up on ${new Date(
+                recoveryBackup.savedAt ?? ''
+              ).toLocaleString()} (${recoveryBackup.reason}). This replaces any trap visit currently in progress.`,
+              [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Restore',
+                  onPress: async () => {
+                    const restored = await restoreTrapVisitBackup(
+                      dispatch,
+                      store.getState()
+                    )
+                    if (restored) {
+                      Alert.alert(
+                        'Trap visit restored',
+                        'Open Trap Visit Form from Home to continue it.'
+                      )
+                    }
+                  },
+                },
+              ]
+            )
+          }
+        >
+          <Text fontSize={'2xl'} color='white'>
+            Restore last discarded trap visit
+          </Text>
+        </Button>
+      ) : null}
 
       <ScrollView
         flex={1}

@@ -16,9 +16,8 @@ import {
 import { StyleSheet } from 'react-native'
 import { Entypo, Feather, MaterialIcons } from '@expo/vector-icons'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
-import { CommonActions } from '@react-navigation/native'
-import { resetNavigationSlice } from '../../redux/reducers/formSlices/navigationSlice'
-import { useDispatch } from 'react-redux'
+import { openTrapVisitForm } from '../../utils/trapVisitResume'
+import { useDispatch, useStore } from 'react-redux'
 
 const styles = StyleSheet.create({
   button: {
@@ -66,32 +65,14 @@ export default function BottomNavigation({
 }) {
   const { isOpen, onToggle, onClose } = useDisclose()
   const dispatch = useDispatch()
+  const store = useStore()
 
   const handlePressQCData = useCallback(() => {
     navigation?.navigate('Quality Control')
     onClose()
   }, [navigation])
   const handlePressTrapVisit = useCallback(() => {
-    dispatch(resetNavigationSlice())
-    navigation.dispatch(
-      CommonActions.reset({
-        index: 0,
-        routes: [
-          {
-            name: 'Trap Visit Form',
-            state: {
-              routes: [
-                {
-                  name: 'Visit Setup',
-                },
-              ],
-            },
-          },
-        ],
-      })
-    )
-
-    navigation.navigate('Trap Visit Form', { screen: 'Visit Setup' })
+    openTrapVisitForm({ navigation, dispatch, state: store.getState() })
     setStaggerOpen(false)
     onClose()
   }, [navigation])

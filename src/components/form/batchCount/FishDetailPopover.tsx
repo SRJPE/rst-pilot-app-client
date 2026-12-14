@@ -1,71 +1,53 @@
 import React from 'react'
-import {
-  Box,
-  Button,
-  Divider,
-  HStack,
-  VStack,
-  Text,
-  Popover,
-} from 'native-base'
+import { Box, Button, Divider, HStack, VStack, Text, Modal } from 'native-base'
 import { startCase } from 'lodash'
 
-interface FishDetailPopoverProps {
-  cellData: {
-    forkLength: number | null
-    dead: boolean
-    existingMark: boolean
-    fishConditions: string[]
-    lifeStage: string | null
-    runDefinition?: string | null
-    run?: string | null
-    species: string
-    eggs?: boolean
-    milting?: boolean
-    taxonCode: string | null
-    uid: string | null
-    adiposeClipped?: boolean
-    weight?: number | null
-    willBeUsedInRecapture?: boolean
-  }
-  onRemove?: () => void
-}
-
-const generateCellStyles = ({
-  dead,
-  existingMark,
-  fishConditions,
-}: {
+export interface FishCellData {
+  forkLength: number | null
   dead: boolean
   existingMark: boolean
   fishConditions: string[]
-}) => {
-  let deadStyle = {}
-  let existingMarkStyle = {}
-  let fishConditionsStyle = {}
-
-  if (dead) {
-    deadStyle = {
-      borderWidth: 2,
-      borderRadius: '50%',
-      borderColor: 'black',
-      // px: 3,
-    }
-  }
-  return {
-    ...deadStyle,
-    ...existingMarkStyle,
-    ...fishConditionsStyle,
-
-    w: 70,
-    h: 10,
-  }
+  lifeStage: string | null
+  runDefinition?: string | null
+  run?: string | null
+  species: string
+  eggs?: boolean
+  milting?: boolean
+  taxonCode: string | null
+  uid: string | null
+  adiposeClipped?: boolean
+  weight?: number | null
+  willBeUsedInRecapture?: boolean
 }
 
-export const FishDetailPopover: React.FC<FishDetailPopoverProps> = ({
+const LABELS = [
+  'Species',
+  'Fork Length',
+  'Dead',
+  'Existing Mark',
+  'Fish Conditions',
+  'Adipose Clipped',
+  'Eggs',
+  'Milting',
+]
+
+/**
+ * Details of one fish cell, shown in a single modal per species grid. One
+ * modal per grid (not one Popover per cell) keeps each tap on the fork length
+ * buttons cheap: a native-base Popover per filled cell was the main cost of
+ * re-rendering the grid as fish were added.
+ */
+export const FishDetailModal = ({
   cellData,
+  onClose,
   onRemove,
+}: {
+  cellData: FishCellData | null
+  onClose: () => void
+  onRemove?: () => void
 }) => {
+  if (!cellData) return null
+
   const {
     forkLength,
     dead,
@@ -76,8 +58,6 @@ export const FishDetailPopover: React.FC<FishDetailPopoverProps> = ({
     run,
     species,
     adiposeClipped,
-    weight,
-    willBeUsedInRecapture,
     eggs,
     milting,
   } = cellData
@@ -89,81 +69,41 @@ export const FishDetailPopover: React.FC<FishDetailPopoverProps> = ({
       ? `${species}${lifeStage ? ` - ${startCase(lifeStage)}` : ''} (${runValue ?? ''})`
       : species || 'N/A'
 
+  const values = [
+    formattedSpecies,
+    forkLength ?? 'N/A',
+    dead ? 'Yes' : 'No',
+    existingMark ? 'Yes' : 'No',
+    fishConditions?.length > 0 ? fishConditions.join(', ') : 'None',
+    adiposeClipped ? 'Yes' : 'No',
+    eggs ? 'Yes' : 'No',
+    milting ? 'Yes' : 'No',
+  ]
+
   return (
-    <Popover
-      shouldFlip
-      placement='bottom'
-      trigger={triggerProps => {
-        return (
-          <Button
-            borderWidth={1}
-            {...triggerProps}
-            h={'full'}
-            w={'full'}
-            background={'white'}
-            borderRadius={0}
-            display={'flex'}
-          >
-            <Box
-              display='flex'
-              flexDirection='row'
-              alignItems='center'
-              justifyContent='center'
-              {...generateCellStyles(cellData)}
-            >
-              <Text fontSize={18}>{forkLength || ''}</Text>
-              {eggs && (
-                <Text fontSize={12} color='black' mb='auto' ml={1} mt={1}>
-                  E
-                </Text>
-              )}
-              {milting && (
-                <Text fontSize={12} color='black' mb='auto' ml={1} mt={1}>
-                  M
-                </Text>
-              )}
-            </Box>
-          </Button>
-        )
-      }}
-    >
+    <Modal isOpen onClose={onClose}>
       <Box
         accessibilityLabel='Fish Detail'
-        style={{
-          transform: 'translate(-50%, -50%)',
-          width: 600,
-          margin: 'auto',
-          left: '50%',
-          top: '50%',
-          position: 'absolute',
-          backgroundColor: 'white',
-          borderWidth: 1,
-          padding: 20,
-          borderRadius: 20,
-          boxShadow: '0 4px 6px rgba(0, 0, 0, 0.1)',
-        }}
+        width={600}
+        backgroundColor='white'
+        borderWidth={1}
+        padding={5}
+        borderRadius={20}
       >
         <HStack justifyContent='space-between' alignItems='center'>
           <Text fontSize={20} pt={4} bold>
             Fish Input Details
           </Text>
-          <Popover.CloseButton display='block' />
+          <Button variant='ghost' onPress={onClose}>
+            <Text fontSize={18}>Close</Text>
+          </Button>
         </HStack>
 
         <Divider my={2} />
 
         <HStack space={5}>
           <VStack flex={1}>
-            {[
-              'Species',
-              'Fork Length',
-              'Dead',
-              'Existing Mark',
-              'Fish Conditions',
-              'Adipose Clipped',
-              'Eggs',
-              'Milting',
-            ].map(label => (
+            {LABELS.map(label => (
               <Text key={label} bold fontSize={18} mb={2}>
                 {label}:
               </Text>
@@ -171,30 +111,11 @@ export const FishDetailPopover: React.FC<FishDetailPopoverProps> = ({
           </VStack>
 
           <VStack flex={2}>
-            <Text fontSize={18} mb={2}>
-              {formattedSpecies}
-            </Text>
-            <Text fontSize={18} mb={2}>
-              {forkLength ?? 'N/A'}
-            </Text>
-            <Text fontSize={18} mb={2}>
-              {dead ? 'Yes' : 'No'}
-            </Text>
-            <Text fontSize={18} mb={2}>
-              {existingMark ? 'Yes' : 'No'}
-            </Text>
-            <Text fontSize={18} mb={2}>
-              {fishConditions?.length > 0 ? fishConditions.join(', ') : 'None'}
-            </Text>
-            <Text fontSize={18} mb={2}>
-              {adiposeClipped ? 'Yes' : 'No'}
-            </Text>
-            <Text fontSize={18} mb={2}>
-              {eggs ? 'Yes' : 'No'}
-            </Text>
-            <Text fontSize={18} mb={2}>
-              {milting ? 'Yes' : 'No'}
-            </Text>
+            {values.map((value, i) => (
+              <Text key={LABELS[i]} fontSize={18} mb={2}>
+                {value}
+              </Text>
+            ))}
           </VStack>
         </HStack>
 
@@ -211,6 +132,6 @@ export const FishDetailPopover: React.FC<FishDetailPopoverProps> = ({
           </Text>
         )}
       </Box>
-    </Popover>
+    </Modal>
   )
 }

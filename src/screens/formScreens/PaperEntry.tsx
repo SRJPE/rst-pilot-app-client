@@ -50,10 +50,14 @@ const PaperEntry = ({
     //use the values from the store if they are not null
     if (historicalDataStore[tabState.activeTabId]) {
       if (historicalDataStore[tabState.activeTabId].values.startDate) {
-        setStartDate(historicalDataStore[tabState.activeTabId].values.startDate)
+        setStartDate(
+          new Date(historicalDataStore[tabState.activeTabId].values.startDate)
+        )
       }
       if (historicalDataStore[tabState.activeTabId].values.endDate) {
-        setEndDate(historicalDataStore[tabState.activeTabId].values.endDate)
+        setEndDate(
+          new Date(historicalDataStore[tabState.activeTabId].values.endDate)
+        )
       }
     }
   }, [])
