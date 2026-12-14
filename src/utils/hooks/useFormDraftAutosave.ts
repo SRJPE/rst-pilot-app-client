@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { cloneDeep } from 'lodash'
 import { AppState } from 'react-native'
 import { useDispatch, useStore } from 'react-redux'
 import {
@@ -35,6 +36,13 @@ const cancelPendingAutosave = (draftKey: string) => {
   }
 }
 
+// Store a copy, never Formik's live values object: Redux Toolkit deep-freezes
+// whatever goes into state, which would freeze the form's own values and make
+// any later write to them throw ("Cannot add new property ...").
+const saveDraft = (dispatch: any, draftKey: string, values: any) => {
+  dispatch(saveFormDraft({ draftKey, values: cloneDeep(values) }))
+}
+
 /** The saved draft for a screen and tab, or null. */
 export const readFormDraft = (
   state: any,
@@ -42,9 +50,9 @@ export const readFormDraft = (
   tabId: string | null | undefined
 ) => {
   const draftKey = getFormDraftKey(screenKey, tabId)
-  return draftKey
-    ? (state?.formDrafts?.drafts?.[draftKey]?.values ?? null)
-    : null
+  const draft = draftKey ? state?.formDrafts?.drafts?.[draftKey]?.values : null
+  // A copy: what comes out of Redux is frozen, and it goes back into Formik.
+  return draft ? cloneDeep(draft) : null
 }
 
 /**
@@ -121,7 +129,7 @@ export const useFormDraftAutosave = ({
     cancelPendingAutosave(draftKey)
     pendingAutosaves[draftKey] = setTimeout(() => {
       delete pendingAutosaves[draftKey]
-      dispatch(saveFormDraft({ draftKey, values: latestValuesRef.current }))
+      saveDraft(dispatch, draftKey, latestValuesRef.current)
     }, AUTOSAVE_DEBOUNCE_MS)
   }, [values, draftKey])
 
@@ -133,7 +141,7 @@ export const useFormDraftAutosave = ({
       if (nextState === 'background' || nextState === 'inactive') {
         if (pendingAutosaves[draftKey]) {
           cancelPendingAutosave(draftKey)
-          dispatch(saveFormDraft({ draftKey, values: latestValuesRef.current }))
+          saveDraft(dispatch, draftKey, latestValuesRef.current)
         }
         flushPersistedState()
       }
@@ -148,7 +156,7 @@ export const useFormDraftAutosave = ({
     return () => {
       if (draftKey && pendingAutosaves[draftKey]) {
         cancelPendingAutosave(draftKey)
-        dispatch(saveFormDraft({ draftKey, values: latestValuesRef.current }))
+        saveDraft(dispatch, draftKey, latestValuesRef.current)
       }
     }
   }, [draftKey])

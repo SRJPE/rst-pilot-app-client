@@ -418,10 +418,18 @@ const TrapPostProcessing = ({
     ['Feather RST Monitoring', 'Yuba River RST Monitoring'].includes(element)
   )
 
-  const handleNavButtonClick = (direction: 'left' | 'right', values: any) => {
+  const handleNavButtonClick = (
+    direction: 'left' | 'right',
+    formValues: any
+  ) => {
     if (activeTabId && activeTabId != 'placeholderId') {
-      values.fishProcessedResult =
-        fishProcessingSlice?.[activeTabId]?.values?.fishProcessedResult
+      // Copy rather than write into Formik's values object, which may be
+      // frozen (e.g. if it was ever stored in Redux).
+      const values = {
+        ...formValues,
+        fishProcessedResult:
+          fishProcessingSlice?.[activeTabId]?.values?.fishProcessedResult,
+      }
 
       let destination = navigateFlowRightButton({
         values,
