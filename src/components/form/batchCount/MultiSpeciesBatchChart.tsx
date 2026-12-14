@@ -19,9 +19,7 @@ import React, {
   useState,
   useCallback,
 } from 'react'
-import { Animated, Dimensions, Pressable, StatusBar } from 'react-native'
-import type { NavigationState, SceneRendererProps } from 'react-native-tab-view'
-import { TabView } from 'react-native-tab-view'
+import { Animated, Pressable, StatusBar, View } from 'react-native'
 import { connect, useSelector, shallowEqual } from 'react-redux'
 import MultiSpeciesChartTab from './MultiSpeciesChartTab'
 
@@ -36,10 +34,6 @@ const shallowArrayEqual = (a: any[], b: any[]) => {
     if (a[i] !== b[i]) return false
   }
   return true
-}
-
-const initialLayout = {
-  width: Dimensions.get('window').width,
 }
 
 function groupForkLengthsBySpecies(
@@ -87,15 +81,6 @@ const MultiSpeciesBatchChart = ({
   fishMeasureProtocol?: Record<any, any>
   onAddSpeciesPress?: () => void
 }) => {
-
-  const getRows = (activeSpeciesTab: string) => {
-    const individualFish = combinedFishObj?.[activeSpeciesTab]?.filter(
-      item => !item.plusCount
-    )
-    const rows = individualFish ? Math.ceil(individualFish.length / 10) : 1
-    return rows
-  }
-
   const previouslyEnteredFishStore = useSelector((state: RootState) => {
     if (!activeTabId) return {}
     return state.fishInput[activeTabId]?.fishStore || {}
@@ -108,8 +93,8 @@ const MultiSpeciesBatchChart = ({
   const [winterToggle, setWinterToggle] = useState(true)
   const [hybridToggle, setHybridToggle] = useState(true)
 
-  // Derive active run names from toggle booleans so renderScene only sees
-  // one stable dep instead of five separate booleans.
+  // Derive active run names from toggle booleans so the grid only sees one
+  // stable prop instead of five separate booleans.
   const activeRuns = useMemo(() => {
     const runs: string[] = []
     if (fallToggle) runs.push('fall')
@@ -177,32 +162,11 @@ const MultiSpeciesBatchChart = ({
   const inactiveTabColor = useColorModeValue('#1f2937', '#a1a1aa')
   const inactiveBorderColor = useColorModeValue('coolGray.200', 'gray.400')
 
-  // ✅ Memoized renderScene - does NOT depend on speciesRadioValue or active tab,
-  // so switching tabs no longer invalidates all scenes.
-  const renderScene = useCallback(
-    ({ route }: { route: TabNavigationRoute }) => (
-      <MultiSpeciesChartTab
-        species={route.title}
-        fish={combinedFishObj[route.title]}
-        protocolSlots={fishMeasureProtocol[route.title] || 50}
-        measuredCount={countsBySpecies[route.title]?.measured ?? 0}
-        plusCount={countsBySpecies[route.title]?.plus ?? 0}
-        activeRuns={activeRuns}
-      />
-    ),
-    [combinedFishObj, countsBySpecies, fishMeasureProtocol, activeRuns]
-  )
-
-  // ✅ Memoized renderTabBar
-  const renderTabBar = useCallback(
-    (
-      props: SceneRendererProps & {
-        navigationState: NavigationState<TabNavigationRoute>
-      }
-    ) => (
+  const tabBar = useMemo(
+    () => (
       <Box flexDirection='row'>
         <ScrollView horizontal>
-          {props.navigationState.routes.map(
+          {routes.map(
             (route: TabNavigationRoute, i: number) => {
               const color = tabIndex === i ? activeTabColor : inactiveTabColor
               const borderColor =
@@ -256,6 +220,7 @@ const MultiSpeciesBatchChart = ({
       </Box>
     ),
     [
+      routes,
       tabIndex,
       setTabIndex,
       setSpeciesRadioValue,
@@ -274,34 +239,6 @@ const MultiSpeciesBatchChart = ({
     }))
     setRoutes(newRoutes)
   }, [selectedSpecies])
-
-  // style={{height}} below sizes the whole TabView (tab bar + scene), so
-  // every one of these must match the actual rendered dimensions exactly:
-  // renderTabBar chip h={44}, MultiSpeciesChartTab's header cell h={41},
-  // data row cell h={50}, footer HStack h={56}, outer Box borderWidth={1}
-  // (2px total), outer Box my='4' (32px total).
-  const CHART_TAB_BAR_HEIGHT = 44
-  const CHART_HEADER_HEIGHT = 41
-  const CHART_ROW_HEIGHT = 50
-  const CHART_FOOTER_HEIGHT = 56
-  const CHART_BORDER_HEIGHT = 2
-  const CHART_MARGIN_HEIGHT = 32
-
-  const getChartHeight = (activeSpeciesTab: string) => {
-    const actualRows = getRows(activeSpeciesTab)
-    const protocolRows = Math.ceil(
-      (fishMeasureProtocol[activeSpeciesTab] || 50) / 10
-    )
-    const rows = Math.max(actualRows, protocolRows)
-    return (
-      CHART_TAB_BAR_HEIGHT +
-      CHART_HEADER_HEIGHT +
-      CHART_FOOTER_HEIGHT +
-      CHART_BORDER_HEIGHT +
-      CHART_MARGIN_HEIGHT +
-      rows * CHART_ROW_HEIGHT
-    )
-  }
 
   const handleToggles = (toggleName: string) => {
     switch (toggleName) {
@@ -328,29 +265,24 @@ const MultiSpeciesBatchChart = ({
 
   return (
     <Center flex={1} px='3'>
-      <TabView
-        navigationState={{ index: tabIndex, routes }}
-        renderScene={renderScene}
-        renderTabBar={renderTabBar}
-        onIndexChange={index => {
-          setTabIndex(index)
-          if (routes[index]) {
-            setSpeciesRadioValue(routes[index].title)
-          }
-        }}
-        initialLayout={initialLayout}
-        style={{
-          marginTop: StatusBar.currentHeight,
-          height: getChartHeight(activeSpeciesTab),
-          width: '100%',
-        }}
-        lazy
-        renderLazyPlaceholder={() => (
-          <Center flex={1}>
-            <Text>Loading...</Text>
-          </Center>
-        )}
-      />
+      {/* The active species' grid is drawn directly rather than in a
+          react-native-tab-view TabView: its native pager (react-native-pager-view)
+          sometimes left a page blank when the page's content stopped re-rendering
+          on every tap. */}
+      <View style={{ marginTop: StatusBar.currentHeight, width: '100%' }}>
+        {tabBar}
+        {activeSpeciesTab ? (
+          <MultiSpeciesChartTab
+            key={activeSpeciesTab}
+            species={activeSpeciesTab}
+            fish={combinedFishObj[activeSpeciesTab]}
+            protocolSlots={fishMeasureProtocol[activeSpeciesTab] || 50}
+            measuredCount={countsBySpecies[activeSpeciesTab]?.measured ?? 0}
+            plusCount={countsBySpecies[activeSpeciesTab]?.plus ?? 0}
+            activeRuns={activeRuns}
+          />
+        ) : null}
+      </View>
       <HStack space={5} justifyContent='center' mb={3}>
         <HStack space={2}>
           <Box

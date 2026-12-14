@@ -104,38 +104,34 @@ const MultiSpeciesChartTab = ({
   }, [dispatch, selectedCell])
 
   return (
-    <Box
-      flex={1}
-      my='4'
-      display={'flex'}
-      flexDirection={'row'}
-      borderWidth={1}
-      flexWrap={'wrap'}
-      borderRadius={15}
-      overflow='hidden'
-    >
-      {Array.from({ length: COLUMNS }).map((_, i) => {
-        return (
-          <Box
-            key={i}
-            width={'10%'}
-            flex={1}
-            h={41}
-            borderWidth={1}
-            background='gray.200'
-            style={{
-              borderTopLeftRadius: i === 0 ? 15 : 0,
-              borderTopRightRadius: i === COLUMNS - 1 ? 15 : 0,
-            }}
-          >
-            <Center h={'full'} w={'full'}>
-              <Text fontSize={18} bold>
-                {i + 1}
-              </Text>
-            </Center>
-          </Box>
-        )
-      })}
+    // A plain column with no flex growth: it sizes to its rows. (It used to be
+    // flex={1} + flexWrap inside a fixed-height TabView; without that height the
+    // wrapped footer line stretched to fill extra space.)
+    <Box my='4' borderWidth={1} borderRadius={15} overflow='hidden'>
+      <View style={styles.row}>
+        {Array.from({ length: COLUMNS }).map((_, i) => {
+          return (
+            <Box
+              key={i}
+              width={'10%'}
+              flex={1}
+              h={41}
+              borderWidth={1}
+              background='gray.200'
+              style={{
+                borderTopLeftRadius: i === 0 ? 15 : 0,
+                borderTopRightRadius: i === COLUMNS - 1 ? 15 : 0,
+              }}
+            >
+              <Center h={'full'} w={'full'}>
+                <Text fontSize={18} bold>
+                  {i + 1}
+                </Text>
+              </Center>
+            </Box>
+          )
+        })}
+      </View>
 
       {rows.map((row, rowIdx) => (
         <View key={rowIdx} style={styles.row}>
@@ -153,11 +149,13 @@ const MultiSpeciesChartTab = ({
         </View>
       ))}
 
+      {/* minHeight in raw px: NativeBase reads minH={56} as a theme token (14rem,
+          about 224px). The old fixed-height TabView used to clip that. */}
       <HStack
         w='full'
-        minH={56}
+        style={{ minHeight: 56 }}
+        alignItems='center'
         background='gray.200'
-        style={{ borderBottomLeftRadius: 15, borderBottomRightRadius: 15 }}
       >
         <Text fontSize={18} p={3} display='flex'>
           <Text bold>Species:</Text>
