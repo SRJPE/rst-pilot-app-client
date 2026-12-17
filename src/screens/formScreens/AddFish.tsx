@@ -65,6 +65,7 @@ import {
   findTaxonCode,
   calculateLifeStage,
   getDBValue,
+  normalizeSampleId,
   fetchRecentlyUsedSpecies,
 } from '../../utils/utils'
 import { startCase, find, keyBy, partition, debounce } from 'lodash'
@@ -111,6 +112,21 @@ const AddFishContent = ({
   const tabId = tabSlice?.activeTabId || 'placeholderId'
 
   const activeProgramId = visitSetupState?.[tabId]?.values?.programId
+
+  // Opening a saved fish to edit (fish table, or Pending Trap Visits after a
+  // failed upload) doesn't pass selectedProgramObj - look it up the same way
+  // FishInput does, so genetics and other program-driven parts still work.
+  const selectedProgramObj = useMemo(
+    () =>
+      route.params?.selectedProgramObj ??
+      find(
+        visitSetupDefaults?.programs,
+        (program: any) =>
+          program.programId === activeProgramId || program.id === activeProgramId
+      ) ??
+      null,
+    [route.params?.selectedProgramObj, visitSetupDefaults?.programs, activeProgramId]
+  )
 
   const currentProgramTaxon = dropdownValues?.programTaxonAbbreviation?.[
     activeProgramId
@@ -171,6 +187,24 @@ const AddFishContent = ({
   const [addGeneticModalOpen, setAddGeneticModalOpen] = useState(
     false as boolean
   )
+  // Index of the sample on this fish being edited (null = adding a new one).
+  const [editingSampleIndex, setEditingSampleIndex] = useState<number | null>(
+    null
+  )
+  // sampleId -> server rejection message, passed in when the user opens this
+  // fish from a failed upload (Pending Trap Visits). Cleared per sample once
+  // its ID is changed.
+  const [sampleIdErrors, setSampleIdErrors] = useState<Record<string, string>>(
+    route.params?.sampleIdErrors ?? {}
+  )
+  const openGeneticsModal = (index: number | null) => {
+    setEditingSampleIndex(index)
+    setAddGeneticModalOpen(true)
+  }
+  const closeGeneticsModal = () => {
+    setAddGeneticModalOpen(false)
+    setEditingSampleIndex(null)
+  }
   const [createdMarks, setCreatedMarks] = useState<any[]>([] as any)
   const [totalCatchCount, setTotalCatchCount] = useState(0 as number)
   const [fishMeasureMetModalOpen, setFishMeasureMetModalOpen] = useState(
@@ -624,11 +658,31 @@ const AddFishContent = ({
         ? getDBValue(values.take, 'take', dropdownsStore)
         : null,
     }
+    const current = Array.isArray(geneticSamples.value)
+      ? geneticSamples.value
+      : []
+    if (editingSampleIndex !== null && current[editingSampleIndex]) {
+      const previousId = normalizeSampleId(
+        current[editingSampleIndex]?.sampleId
+      )
+      if (previousId !== normalizeSampleId(formattedValues.sampleId)) {
+        setSampleIdErrors(prev => {
+          const next = { ...prev }
+          delete next[previousId]
+          return next
+        })
+      }
+      setGeneticSamples({
+        ...geneticSamples,
+        value: current.map((sample: any, i: number) =>
+          i === editingSampleIndex ? { ...sample, ...formattedValues } : sample
+        ),
+      })
+      return
+    }
     setGeneticSamples({
       ...geneticSamples,
-      value: Array.isArray(geneticSamples.value)
-        ? [...geneticSamples.value, formattedValues]
-        : [formattedValues],
+      value: [...current, formattedValues],
     })
   }
 
@@ -1549,7 +1603,7 @@ const AddFishContent = ({
                           shadow='3'
                           borderRadius='5'
                           maxWidth='40%'
-                          onPress={() => setAddGeneticModalOpen(true)}
+                          onPress={() => openGeneticsModal(null)}
                         >
                           <Text color='primary'>Take Genetic Sample</Text>
                         </Button>
@@ -1578,6 +1632,8 @@ const AddFishContent = ({
                             badgeListContent={geneticSamples.value}
                             setGeneticSamples={setGeneticSamples}
                             geneticSamples={geneticSamples}
+                            onEditSample={index => openGeneticsModal(index)}
+                            sampleIdErrors={sampleIdErrors}
                           />
                         </>
                       )}
@@ -1709,7 +1765,13 @@ const AddFishContent = ({
                         // species: species.value,
                         taxonCode: selectedTaxonCode,
                       },
+                      // The fish's clientUid on upload - the server names it
+                      // when rejecting a sample, so the app can find the fish.
+                      UID: fishUID,
                     })
+                    // The next fish entered on this screen needs its own UID.
+                    // @ts-ignore
+                    setFishUID(uid() as string)
                     // Same reasoning as the "Save and Exit" button above -
                     // this path doesn't even navigate away (resetFormState
                     // below starts the next fish on the same mounted
@@ -1758,22 +1820,47 @@ const AddFishContent = ({
             />
           </CustomModal>
         )}
-        {addGeneticModalOpen && (
+        {addGeneticModalOpen && selectedProgramObj && (
           <CustomModal
             isOpen={addGeneticModalOpen}
-            closeModal={() => setAddGeneticModalOpen(false)}
+            closeModal={closeGeneticsModal}
             height='100%'
           >
             <AddGeneticsModalContent
               handleGeneticSampleFormSubmit={handleGeneticSamplesFormSubmit}
-              closeModal={() => setAddGeneticModalOpen(false)}
+              closeModal={closeGeneticsModal}
               species={species}
               reorderedTaxon={reorderedTaxon}
-              selectedProgramObj={route.params?.selectedProgramObj}
+              selectedProgramObj={selectedProgramObj}
               dropdownValues={dropdownValues}
               activeTabId={tabSlice.activeTabId}
-              fishRunValue={run.value}
-              fishAdiposeClippedValue={adiposeClipped.value}
+              // This fish's other samples; the one being edited is left out
+              // so it doesn't count as a duplicate of itself.
+              currentFishGeneticSamples={
+                Array.isArray(geneticSamples?.value)
+                  ? geneticSamples.value.filter(
+                      (_: any, i: number) => i !== editingSampleIndex
+                    )
+                  : []
+              }
+              sampleToEdit={
+                editingSampleIndex !== null && Array.isArray(geneticSamples?.value)
+                  ? geneticSamples.value[editingSampleIndex]
+                  : undefined
+              }
+              serverSampleIdError={
+                editingSampleIndex !== null &&
+                Array.isArray(geneticSamples?.value)
+                  ? sampleIdErrors[
+                      normalizeSampleId(
+                        geneticSamples.value[editingSampleIndex]?.sampleId
+                      )
+                    ]
+                  : undefined
+              }
+              // In edit mode this fish is already in fishStore; its samples
+              // are the ones above, so don't count its stored copy too.
+              excludeFishKey={route.params?.editModeData?.id}
             />
           </CustomModal>
         )}
