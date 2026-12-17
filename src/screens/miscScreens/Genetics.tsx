@@ -25,11 +25,14 @@ import { Ionicons } from '@expo/vector-icons'
 import { fetchPreviousTrapAndCatch } from '../../redux/reducers/postSlices/trapVisitFormPostBundler'
 import { showSlideAlert } from '../../redux/reducers/slideAlertSlice'
 
+// Lab weight (g) for a genetic sample, saved onto that sample's
+// genetic_sampling_data.lab_weight.
 const GeneticsSchema = yup.object({
-  geneticInfo: yup
-    .string()
-    .required('Genetic Information is required')
-    .typeError('Value must be a string'),
+  labWeight: yup
+    .number()
+    .typeError('Lab weight must be a number')
+    .positive('Lab weight must be greater than 0')
+    .required('Lab weight is required'),
 })
 
 function Genetics({
@@ -49,8 +52,6 @@ function Genetics({
 
   const geneticSamplesRequiringLabData =
     retrieveGeneticSamplesRequiringLabData(previousCatchRecords)
-
-  console.log('geneticSamplesRequiringLabData', geneticSamplesRequiringLabData)
 
   const generateGeneticsListData = (geneticsArray: any[]) => {
     return geneticsArray.map(geneticObj => {
@@ -89,8 +90,6 @@ function Genetics({
     }
   }
 
-  console.log('geneticsListData', geneticsListData)
-
   return (
     <ScrollView flex={1} p={5}>
       <VStack
@@ -112,34 +111,27 @@ function Genetics({
           <Formik
             key={geneticObj.id}
             initialValues={{
-              waterTurbidity: '',
+              labWeight: '',
             }}
             validationSchema={GeneticsSchema}
             onSubmit={(values, { setSubmitting }) => {
               api
-                .put(`trap-visit/${geneticObj.id}/environmental`, {
-                  waterTurbidity: values.waterTurbidity,
+                .put(`genetic-sampling/${geneticObj.id}`, {
+                  createdGeneticSamplingDataResponse: {
+                    labWeight: Number(values.labWeight),
+                  },
                 })
-                .then(response => {
-                  // Handle success
-
-                  if (response.data.status !== 200) {
-                    throw new Error('Water turbidity could not be saved')
-                  }
+                .then(() => {
+                  // Refetch so the saved sample drops off this list and the
+                  // Home screen's "missing lab weight" card.
                   dispatch(fetchPreviousTrapAndCatch())
-
-                  showSlideAlert(
-                    dispatch,
-                    'Water turbidity saved successfully',
-                    'success'
-                  )
+                  showSlideAlert(dispatch, 'Lab weight saved', 'success')
                 })
                 .catch(error => {
-                  console.error('Error:', error)
-                  // Handle error
+                  console.error('Error saving lab weight:', error)
                   showSlideAlert(
                     dispatch,
-                    'Water turbidity could not be saved',
+                    'Lab weight could not be saved',
                     'error'
                   )
                 })
@@ -197,10 +189,10 @@ function Genetics({
                           placeholder='0'
                           touched={touched}
                           errors={errors}
-                          value={values.waterTurbidity}
-                          camelName={'waterTurbidity'}
-                          onChangeText={handleChange('waterTurbidity')}
-                          onBlur={handleBlur('waterTurbidity')}
+                          value={values.labWeight}
+                          camelName={'labWeight'}
+                          onChangeText={handleChange('labWeight')}
+                          onBlur={handleBlur('labWeight')}
                           RightElement={<TextInputAdornment text='g' />}
                         />
                       </Box>
@@ -240,7 +232,7 @@ function Genetics({
               color='primary'
             />
             <Text fontSize='lg' textAlign='center'>
-              No trap visits requiring genetics input.
+              No genetic samples are missing lab weight.
             </Text>
           </VStack>
         )}
