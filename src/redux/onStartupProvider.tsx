@@ -6,6 +6,7 @@ import { connect, useDispatch, useSelector } from 'react-redux'
 import { connectionChanged } from './reducers/connectivitySlice'
 import { setForcedLogoutModalOpen } from './reducers/userAuthSlice'
 import { clearUserCredentials } from './reducers/userCredentialsSlice'
+import { resetStuckSubmissionStatus } from './reducers/postSlices/trapVisitFormPostBundler'
 import { AppDispatch, RootState } from './store'
 
 type Props = {
@@ -22,6 +23,12 @@ const OnStartupProvider = (props: Props) => {
   )
 
   let unsubscribe: NetInfoSubscription | null = null
+
+  // Runs once after rehydration (this provider sits inside PersistGate) and
+  // before the NetInfo listener below can trigger an upload.
+  useEffect(() => {
+    dispatch(resetStuckSubmissionStatus())
+  }, [])
 
   useEffect(() => {
     unsubscribe = NetInfo.addEventListener(async connectionState => {

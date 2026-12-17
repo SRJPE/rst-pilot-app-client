@@ -27,20 +27,29 @@ import {
   markStepCompleted,
   updateActiveStep,
 } from '../redux/reducers/formSlices/navigationSlice'
-import { withdrawTrapVisitSubmission } from '../redux/reducers/postSlices/trapVisitFormPostBundler'
+import {
+  clearSyncError,
+  SyncErrorI,
+  withdrawTrapVisitSubmission,
+} from '../redux/reducers/postSlices/trapVisitFormPostBundler'
+import { findFishForDuplicate, normalizeSampleId } from '../utils/utils'
 
 const mapStateToProps = (state: RootState) => {
   return {
     pendingVisitDraftsState: state.pendingVisitDrafts,
+    syncErrors: state.trapVisitFormPostBundler.syncErrors ?? {},
   }
 }
+
 
 const PendingTrapVisits = ({
   navigation,
   pendingVisitDraftsState,
+  syncErrors,
 }: {
   navigation: any
   pendingVisitDraftsState: { [tabId: string]: PendingVisitDraftI }
+  syncErrors: Record<string, SyncErrorI>
 }) => {
   const dispatch = useDispatch<AppDispatch>()
   const [discardTarget, setDiscardTarget] = useState<PendingVisitDraftI | null>(
@@ -125,13 +134,50 @@ const PendingTrapVisits = ({
       dispatch(markStepCompleted({ propName }))
     })
     dispatch(checkIfFormIsComplete())
-    dispatch(updateActiveStep(6))
 
+    // Rejected because of genetics sample IDs: open the fish holding the
+    // first one, with every rejected ID on that fish flagged.
+    const syncError = syncErrors[draft.tabId]
+    const fishStore = draft.fishInputTab?.fishStore
+    const duplicate = syncError?.duplicates?.find(
+      d => findFishForDuplicate(fishStore, d) !== null
+    )
+    if (syncError && duplicate) {
+      const fishKey = findFishForDuplicate(fishStore, duplicate)!
+      const fish = fishStore[fishKey]
+      const fishSampleIds = new Set(
+        (fish?.geneticSamples ?? []).map((sample: any) =>
+          normalizeSampleId(sample?.sampleId)
+        )
+      )
+      const sampleIdErrors: Record<string, string> = {}
+      syncError.duplicates!.forEach(d => {
+        const id = normalizeSampleId(d.sampleId)
+        if (fishSampleIds.has(id)) {
+          sampleIdErrors[id] =
+            d.reason === 'batch'
+              ? `Sample ID ${id} is used more than once in this visit.`
+              : `Sample ID ${id} is already used in this program.`
+        }
+      })
+      dispatch(updateActiveStep(4))
+      navigation.navigate('Trap Visit Form', {
+        screen: 'Add Fish',
+        params: {
+          editModeData: { id: fishKey, ...fish },
+          sampleIdErrors,
+        },
+      })
+      return
+    }
+
+    dispatch(updateActiveStep(6))
     navigation.navigate('Trap Visit Form', { screen: 'Incomplete Sections' })
   }
 
   const handleDiscard = (tabId: string) => {
     dispatch(removeDraftForTab(tabId))
+    dispatch(clearSyncError(tabId))
     setDiscardTarget(null)
   }
 
@@ -151,7 +197,7 @@ const PendingTrapVisits = ({
           <Box
             key={draft.tabId}
             borderWidth={1}
-            borderColor='coolGray.200'
+            borderColor={syncErrors[draft.tabId] ? 'error' : 'coolGray.200'}
             borderRadius={8}
             p={4}
           >
@@ -166,10 +212,25 @@ const PendingTrapVisits = ({
                     ? new Date(draft.timestamp).toLocaleString()
                     : ''}
                 </Text>
+                {syncErrors[draft.tabId] && (
+                  <VStack mt='2' maxW='560px'>
+                    <Text color='error' bold>
+                      Upload failed
+                    </Text>
+                    <Text color='error'>{syncErrors[draft.tabId].message}</Text>
+                    {syncErrors[draft.tabId].duplicates?.length ? (
+                      <Text color='gray.600' fontSize='sm'>
+                        Tap Fix to open the fish and change the sample ID.
+                      </Text>
+                    ) : null}
+                  </VStack>
+                )}
               </VStack>
               <HStack space={3}>
                 <Button bg='primary' onPress={() => handleResume(draft)}>
-                  <Text color='white'>Edit</Text>
+                  <Text color='white'>
+                    {syncErrors[draft.tabId] ? 'Fix' : 'Edit'}
+                  </Text>
                 </Button>
                 <Button bg='error' onPress={() => setDiscardTarget(draft)}>
                   <Text color='white'>Discard</Text>

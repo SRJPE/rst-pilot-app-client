@@ -27,6 +27,32 @@ interface InitialStateI {
   qcTrapVisitSubmissions: any[]
   qcCatchRawSubmissions: any[]
   qcCatchRawDeletions: any[]
+  // Why a queued visit last failed to upload, keyed by trapVisitUid. Shown on
+  // Pending Trap Visits so the user can open the visit and fix it; cleared
+  // when the visit uploads or is withdrawn for editing.
+  syncErrors: Record<string, SyncErrorI>
+}
+
+export interface SyncErrorI {
+  status: number | null
+  message: string
+  // Set when the server rejected genetics sample IDs (409
+  // duplicate_sample_id): which IDs, and the fish (clientUid) holding each.
+  duplicates?: { sampleId: string; clientUid?: string | null; reason?: string }[]
+  at: string
+}
+
+const toSyncError = (error: any, fallback: string): SyncErrorI => {
+  const data = error?.response?.data
+  return {
+    status: error?.response?.status ?? null,
+    message: generateErrorMessage(error, fallback),
+    duplicates:
+      data?.error === 'duplicate_sample_id' && Array.isArray(data?.duplicates)
+        ? data.duplicates
+        : undefined,
+    at: new Date().toISOString(),
+  }
 }
 
 interface TrapVisitSubmissionI {
@@ -105,6 +131,29 @@ const initialState: InitialStateI = {
   qcTrapVisitSubmissions: [],
   qcCatchRawSubmissions: [],
   qcCatchRawDeletions: [],
+  syncErrors: {},
+}
+
+// Server-side lookup of an already-saved trap visit (by uid, else program +
+// trap + start time) - the same constraints that made the POST return 409.
+const lookUpExistingTrapVisitId = async (
+  trapSubmission: TrapVisitSubmissionI
+): Promise<number | null> => {
+  try {
+    if (!trapSubmission.programId || !trapSubmission.trapLocationId) return null
+    const response: any = await api.get('trap-visit/check-duplicate', {
+      params: {
+        trapVisitUid: trapSubmission.trapVisitUid,
+        programId: trapSubmission.programId,
+        trapLocationId: trapSubmission.trapLocationId,
+        trapVisitTimeStart: trapSubmission.trapVisitTimeStart,
+      },
+    })
+    return response?.data?.match?.id ?? null
+  } catch (error) {
+    console.log('lookUpExistingTrapVisitId error:', error)
+    return null
+  }
 }
 
 // Async actions API calls
@@ -117,11 +166,17 @@ export const postTrapVisitFormSubmissions = createAsyncThunk(
       catchRawResponse: any[]
       failedTrapVisitSubmissions: any[]
       failedCatchRawSubmissions: any[]
+      // Visits fully uploaded this run - the reducer removes just these from
+      // the queue, so anything queued while this ran is kept.
+      succeededTrapVisitUids: string[]
+      syncErrors: Record<string, SyncErrorI>
     } = {
       trapVisitResponse: [],
       catchRawResponse: [],
       failedTrapVisitSubmissions: [],
       failedCatchRawSubmissions: [],
+      succeededTrapVisitUids: [],
+      syncErrors: {},
     }
 
     try {
@@ -177,14 +232,27 @@ export const postTrapVisitFormSubmissions = createAsyncThunk(
                 (t: any) => t.createdTrapVisitResponse?.trapVisitUid === uuid
               )
             trapId = prevSubmission?.createdTrapVisitResponse?.id ?? null
-          } else {
-            // True failure - preserve both trap visit and catch raw for retry
-            showSlideAlert(
-              thunkAPI.dispatch,
-              generateErrorMessage(error, 'Error during trap visit submission'),
-              'error',
-              5000
-            )
+            if (trapId === null) {
+              // Not in the local copy (stale or failed fetch) - ask the
+              // server, which matches the same constraints that raised 409.
+              trapId = await lookUpExistingTrapVisitId(trapSubmission)
+            }
+          }
+
+          if (trapId === null) {
+            // A real failure, or a 409 we couldn't resolve to a visit. Keep
+            // the visit and its fish queued - never drop them - and record
+            // why, so the user can see it on Pending Trap Visits.
+            const syncError = isDuplicateTrapVisit
+              ? {
+                  status: 409,
+                  message:
+                    'This trap visit already exists on the server, but the app could not match it. Refresh and try again, or contact support.',
+                  at: new Date().toISOString(),
+                }
+              : toSyncError(error, 'Error during trap visit submission')
+            showSlideAlert(thunkAPI.dispatch, syncError.message, 'error', 5000)
+            payload.syncErrors[uuid] = syncError
             payload.failedTrapVisitSubmissions.push(trapSubmission)
             linkedCatchRawSubmissions.forEach((sub: any) => {
               payload.failedCatchRawSubmissions.push(sub)
@@ -193,13 +261,28 @@ export const postTrapVisitFormSubmissions = createAsyncThunk(
           }
         }
 
+        if (trapId === null || trapId === undefined) {
+          // POST succeeded but returned no id - don't send fish with a null
+          // trapVisitId; keep everything queued to retry.
+          payload.syncErrors[uuid] = {
+            status: null,
+            message:
+              'The server did not return an id for this trap visit. It will be retried.',
+            at: new Date().toISOString(),
+          }
+          payload.failedTrapVisitSubmissions.push(trapSubmission)
+          linkedCatchRawSubmissions.forEach((sub: any) => {
+            payload.failedCatchRawSubmissions.push(sub)
+          })
+          continue
+        }
+
         // Step 2: submit catch raw using resolved trapId
-        if (trapId === null || linkedCatchRawSubmissions.length === 0) {
+        if (linkedCatchRawSubmissions.length === 0) {
           // No catch data to submit - the trap visit itself is fully synced,
           // so any pending edit draft for it is no longer needed.
-          if (trapId !== null) {
-            thunkAPI.dispatch(removeDraftForTab(uuid))
-          }
+          thunkAPI.dispatch(removeDraftForTab(uuid))
+          payload.succeededTrapVisitUids.push(uuid)
           continue
         }
 
@@ -219,16 +302,25 @@ export const postTrapVisitFormSubmissions = createAsyncThunk(
           }
           // Both the trap visit and its catch raw are fully synced now.
           thunkAPI.dispatch(removeDraftForTab(uuid))
+          payload.succeededTrapVisitUids.push(uuid)
         } catch (catchError: any) {
           console.log(
             '🚀 ~ file: trapVisitFormPostBundler.ts ~ catch raw submission error:',
             catchError
           )
+          // The server saves a visit's fish all-or-nothing, so nothing from
+          // this visit's catch was saved. Record why (e.g. a duplicate
+          // genetics sample ID, naming the fish) for the fix-it flow.
+          const syncError = toSyncError(
+            catchError,
+            'Error during catch raw submission'
+          )
+          payload.syncErrors[uuid] = syncError
           showSlideAlert(
             thunkAPI.dispatch,
-            generateErrorMessage(catchError, 'Error during catch raw submission'),
+            `${syncError.message} Open Pending Trap Visits to fix it.`,
             'error',
-            5000
+            8000
           )
           // Trap visit succeeded but catch raw failed - preserve both for retry.
           // On retry the trap visit will return "already exists" and we look up the
@@ -475,7 +567,10 @@ export const fetchPreviousTrapAndCatch = createAsyncThunk(
         state.connectivity.isConnected &&
         state.connectivity.isInternetReachable
       ) {
-        await Promise.all(
+        // allSettled, not all: one program failing (e.g. a 403 because the
+        // stored program list is stale) must not throw away every other
+        // program's records.
+        const results = await Promise.allSettled(
           userPrograms.map(async program => {
             const trapVisitResponse = await api.get(
               `trap-visit/program/${program.programId}`
@@ -521,11 +616,47 @@ export const fetchPreviousTrapAndCatch = createAsyncThunk(
           })
         )
 
+        const failedProgramIds = userPrograms
+          .filter((_, i) => results[i].status === 'rejected')
+          .map(program => program.programId)
+
+        if (failedProgramIds.length) {
+          results.forEach((result, i) => {
+            if (result.status === 'rejected') {
+              const reason: any = result.reason
+              console.log(
+                `fetchPreviousTrapAndCatch: program ${userPrograms[i].programId} failed`,
+                reason?.response?.status ?? '',
+                reason?.response?.data ?? reason?.message ?? reason
+              )
+            }
+          })
+          if (failedProgramIds.length === userPrograms.length) {
+            return thunkAPI.rejectWithValue({ fetchFailed: true })
+          }
+          // Keep what's already stored for the programs that failed rather
+          // than dropping them.
+          const bundler = state.trapVisitFormPostBundler
+          previousTrapVisits.push(
+            ...bundler.previousTrapVisitSubmissions.filter((tv: any) =>
+              failedProgramIds.includes(tv?.createdTrapVisitResponse?.programId)
+            )
+          )
+          previousCatchRaw.push(
+            ...bundler.previousCatchRawSubmissions.filter((cr: any) =>
+              failedProgramIds.includes(cr?.createdCatchRawResponse?.programId)
+            )
+          )
+        }
+
         return {
           previousTrapVisits,
           previousCatchRaw,
         }
       }
+      // Offline: reject so the fulfilled reducer doesn't replace the stored
+      // records with an empty list (it reads a missing payload as []).
+      return thunkAPI.rejectWithValue({ offline: true })
     } catch (error) {
       if (error instanceof AxiosError) {
         console.log(
@@ -550,11 +681,13 @@ export const fetchPreviousTrapAndCatch = createAsyncThunk(
               5000
             )
         }
-        thunkAPI.rejectWithValue({
-          previousTrapVisits: [],
-          previousCatchRaw: [],
-        })
+      } else {
+        console.log('fetchPreviousTrapAndCatch error:', error)
       }
+      // Must be returned: without it the thunk "fulfills" with no payload and
+      // the reducer wipes previousCatchRawSubmissions — which, among other
+      // things, resets genetics sample-ID numbering back to 001.
+      return thunkAPI.rejectWithValue({ fetchFailed: true })
     }
   }
 )
@@ -684,6 +817,19 @@ export const trapVisitPostBundler = createSlice({
         .filter((submission: any) => !incomingUids.has(submission.uid))
         .concat(action.payload)
       state.submissionStatus = 'not-submitted'
+    },
+    clearSyncError: (state, action) => {
+      const trapVisitUid: string = action.payload
+      if (state.syncErrors) delete state.syncErrors[trapVisitUid]
+    },
+    // 'submitting...' is persisted; if the app was killed mid-upload it would
+    // stay set and the thunk's condition would block every later upload.
+    // Called once on startup, before any upload can start.
+    resetStuckSubmissionStatus: state => {
+      if (state.submissionStatus === 'submitting...') {
+        state.submissionStatus = 'not-submitted'
+      }
+      if (!state.syncErrors) state.syncErrors = {}
     },
     withdrawTrapVisitSubmission: (state, action) => {
       // Removes a visit's queued-but-unsubmitted entries so a global auto-submit
@@ -1174,17 +1320,35 @@ export const trapVisitPostBundler = createSlice({
       postTrapVisitFormSubmissions.fulfilled.type,
       (state, action: any) => {
         const {
-          failedTrapVisitSubmissions,
-          failedCatchRawSubmissions,
-          trapVisitResponse,
-          catchRawResponse,
-        } = action.payload
+          failedTrapVisitSubmissions = [],
+          succeededTrapVisitUids = [],
+          syncErrors = {},
+        } = action.payload ?? {}
 
-        state.submissionStatus = 'submission-successful'
-        state.catchRawSubmissions = [...failedCatchRawSubmissions]
-        state.trapVisitSubmissions = [...failedTrapVisitSubmissions]
+        // Remove only what uploaded. Replacing the queue with this run's
+        // failures (as before) wiped any visit queued while it was running.
+        const succeeded = new Set<string>(succeededTrapVisitUids)
+        state.trapVisitSubmissions = state.trapVisitSubmissions.filter(
+          submission => !succeeded.has(submission.trapVisitUid)
+        )
+        state.catchRawSubmissions = state.catchRawSubmissions.filter(
+          submission => !succeeded.has(submission.uid)
+        )
+
+        const nextSyncErrors = { ...(state.syncErrors ?? {}) }
+        succeeded.forEach(uid => delete nextSyncErrors[uid])
+        Object.assign(nextSyncErrors, syncErrors)
+        state.syncErrors = nextSyncErrors
+
+        state.submissionStatus = failedTrapVisitSubmissions.length
+          ? 'submission-failed'
+          : 'submission-successful'
       }
     )
+
+    builder.addCase(postTrapVisitFormSubmissions.rejected.type, state => {
+      state.submissionStatus = 'submission-failed'
+    })
 
     builder.addCase(postQCSubmissions.fulfilled.type, (state, action: any) => {
       const {
@@ -1260,6 +1424,8 @@ export const trapVisitPostBundler = createSlice({
 })
 
 export const {
+  clearSyncError,
+  resetStuckSubmissionStatus,
   saveTrapVisitSubmission,
   saveCatchRawSubmissions,
   withdrawTrapVisitSubmission,

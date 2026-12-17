@@ -320,11 +320,38 @@ const ImportTrapVisit = ({
         dispatch(saveCatchRawSubmissions(item.envelope.catchRaw))
       }
 
+      let uploadError: string | null = null
       if (
         connectivityState.isConnected &&
         connectivityState.isInternetReachable
       ) {
-        await dispatch(postTrapVisitFormSubmissions())
+        const result: any = await dispatch(postTrapVisitFormSubmissions())
+        // The thunk resolves even when a visit fails - check whether this
+        // import's visit is among the failures rather than assuming success.
+        const uid = item.envelope.trapVisit?.trapVisitUid
+        const failed = result?.payload?.failedTrapVisitSubmissions?.some(
+          (t: any) => t?.trapVisitUid === uid
+        )
+        if (failed) {
+          uploadError =
+            result?.payload?.syncErrors?.[uid]?.message ??
+            'The server rejected this trap visit.'
+        }
+      }
+
+      if (uploadError) {
+        setParsedImports(prev =>
+          prev.map(p =>
+            p.key === key
+              ? {
+                  ...p,
+                  importStatus: 'error',
+                  importError: `Upload failed: ${uploadError} It stays queued and will retry; fix the source data and re-import if it keeps failing.`,
+                }
+              : p
+          )
+        )
+        return
       }
 
       setParsedImports(prev =>
