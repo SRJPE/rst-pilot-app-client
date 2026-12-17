@@ -11,6 +11,7 @@ interface markBadgeI {
   markColor: string
   markPosition?: string
   bodyPart?: string
+  markCode?: string | null
   fishCount?: number | null
   releaseSiteName?: string | null
 }
@@ -66,9 +67,14 @@ const MarkBadgeList = ({
         <VStack space={5}>
           {badgeListContent.length > 0 &&
             badgeListContent.map((badge: markBadgeI, index: number) => {
-              const { markType, markColor, markPosition, bodyPart, fishCount, releaseSiteName } = badge
+              const { markType, markColor, markPosition, bodyPart, markCode, fishCount, releaseSiteName } = badge
+              // Only the parts that apply: an existing CWT has no color, an
+              // existing bismark brown mark no position; a CWT shows its code.
+              const markLabel = [markType, markColor, markPosition || bodyPart, markCode]
+                .filter(part => part != null && String(part).trim() !== '')
+                .join(' - ')
               const parts = [
-                `${markType} - ${markColor} - ${markPosition || bodyPart}`,
+                markLabel,
                 fishCount != null ? `${fishCount} fish` : null,
                 releaseSiteName || null,
               ].filter(Boolean)

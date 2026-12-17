@@ -589,6 +589,10 @@ export const buildAllCatchRawSubmissions = ({
               markPositionId: returnNullableTableId(
                 bodyPartValues.indexOf(markObj.markPosition)
               ),
+              // e.g. a hatchery CWT's tag code -> existing_marks.mark_code
+              markCode: markObj.markCode
+                ? String(markObj.markCode).trim() || null
+                : null,
             }
           }),
           geneticSamplingData: filterAndPrepareData(

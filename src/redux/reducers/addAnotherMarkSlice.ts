@@ -10,6 +10,8 @@ export interface ReleaseMarkI {
   markColor: string
   markPosition?: string
   bodyPart?: string
+  // Code read off an existing mark, e.g. a hatchery CWT's tag code.
+  markCode?: string
   releaseSiteId?: number | null
   releaseSiteName?: string | null
   fishCount?: number | null
@@ -21,6 +23,7 @@ const initialState: InitialStateI = {
     markType: '',
     markColor: '',
     markPosition: '',
+    markCode: '',
     releaseSiteId: null,
     releaseSiteName: null,
     fishCount: null,

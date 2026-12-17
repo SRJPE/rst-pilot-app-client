@@ -18,6 +18,7 @@ import { AppDispatch, RootState } from '../../redux/store'
 import {
   addAnotherMarkSchema,
   addAnotherMarkMultiLocationSchema,
+  existingMarkSchema,
 } from '../../utils/helpers/yupValidations'
 import { QARanges } from '../../utils/utils'
 import CustomModalHeader from '../Shared/CustomModalHeader'
@@ -85,9 +86,22 @@ const AddAnotherMarkModalContent = ({
     showSlideAlert(dispatch, 'Mark or tag')
   }
 
+  // Existing marks (Add Fish, Plus Count, Batch Count / Multi Species) are
+  // marks already on the fish when caught -> existing_marks. Color/position
+  // don't apply to every type (CWT has no color, bismark brown no position)
+  // and a CWT's tag code goes in Mark Code. Mark Recapture release marks are
+  // crew-applied and keep their stricter schema.
+  const isExistingMarkScreen = [
+    'addIndividualFish',
+    'plusCount',
+    'batchCount',
+  ].includes(screenName)
+
   const schema = multiLocation
     ? addAnotherMarkMultiLocationSchema
-    : addAnotherMarkSchema
+    : isExistingMarkScreen
+      ? existingMarkSchema
+      : addAnotherMarkSchema
 
   return (
     <Formik
@@ -142,7 +156,9 @@ const AddAnotherMarkModalContent = ({
                 errors={errors}
                 touched={touched}
                 camelName='markColor'
-                label='Mark Color'
+                label={
+                  isExistingMarkScreen ? 'Mark Color (optional)' : 'Mark Color'
+                }
               />
 
               <CustomSelect
@@ -157,8 +173,36 @@ const AddAnotherMarkModalContent = ({
                 errors={errors}
                 touched={touched}
                 camelName='markPosition'
-                label='Mark Position'
+                label={
+                  isExistingMarkScreen
+                    ? 'Mark Position (optional)'
+                    : 'Mark Position'
+                }
               />
+              {isExistingMarkScreen && (
+                <FormControl isInvalid={touched.markCode && !!errors.markCode}>
+                  <FormControl.Label>
+                    <Text fontSize='md'>Mark Code (optional)</Text>
+                  </FormControl.Label>
+                  <Input
+                    size='xl'
+                    placeholder='e.g. CWT tag code'
+                    autoCapitalize='characters'
+                    maxLength={25}
+                    value={values.markCode || ''}
+                    onChangeText={text => {
+                      setFieldValue('markCode', text).then(() =>
+                        setFieldTouched('markCode', true)
+                      )
+                    }}
+                  />
+                  {touched.markCode && errors.markCode && (
+                    <FormControl.ErrorMessage>
+                      {errors.markCode as string}
+                    </FormControl.ErrorMessage>
+                  )}
+                </FormControl>
+              )}
 
               {multiLocation && (
                 <>

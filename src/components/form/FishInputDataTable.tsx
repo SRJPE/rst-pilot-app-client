@@ -19,6 +19,7 @@ const headers = [
   'Mark Type',
   'Mark Color',
   'Mark Position',
+  'Mark Code',
   'Dead',
   // 'Recapture',
   '',
@@ -35,6 +36,7 @@ const sortedDataByHeaders = [
   'markType',
   'markColor',
   'markPosition',
+  'markCode',
   'dead',
   // 'willBeUsedInRecapture',
 ]
@@ -50,6 +52,7 @@ const emptyTableData = {
   markType: '---',
   markColor: '---',
   markPosition: '---',
+  markCode: '---',
   dead: '---',
   // willBeUsedInRecapture: '---',
 }
@@ -128,6 +131,7 @@ const FishInputDataTable = ({
         markType: joinMarkField(rawFish.existingMarks, 'markType'),
         markColor: joinMarkField(rawFish.existingMarks, 'markColor'),
         markPosition: joinMarkField(rawFish.existingMarks, 'markPosition'),
+        markCode: joinMarkField(rawFish.existingMarks, 'markCode'),
       }
       const dataObj = pick(fishWithMarkColumns, sortedDataByHeaders) as any
       let dataObjPadded = { ...emptyTableData, ...dataObj }
