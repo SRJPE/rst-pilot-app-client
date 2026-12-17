@@ -643,6 +643,20 @@ export const addAnotherMarkSchema = yup.object().shape({
   markPosition: yup.string().required('Mark position required'),
 })
 
+// A mark already on the fish when caught (existing_marks). Color and position
+// don't apply to every mark type - a coded wire tag has no color, bismark
+// brown has no position - so only the type is required. The code (e.g. a
+// CWT's tag code) is stored in existing_marks.mark_code (varchar 25).
+export const existingMarkSchema = yup.object().shape({
+  markType: yup.string().required('Mark type required'),
+  markColor: yup.string().nullable(),
+  markPosition: yup.string().nullable(),
+  markCode: yup
+    .string()
+    .nullable()
+    .max(25, 'Mark code must be 25 characters or fewer'),
+})
+
 export const addAnotherMarkMultiLocationSchema = yup.object().shape({
   markType: yup.string().required('Mark type required'),
   markColor: yup.string().required('Mark color required'),

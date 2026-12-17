@@ -72,15 +72,13 @@ export const buildTrapVisitSubmission = ({
 
   const programId = visitSetupState[id].values.programId
 
-  let trapVisitTimeEnd =
-    trapOperationsState?.[id]?.values?.trapVisitStopTime || null
+  let trapVisitTimeEnd = opsValues?.trapVisitStopTime || null
 
-  let trapVisitTimeStart =
-    trapPostProcessingState?.[id]?.values?.trapVisitStartTime || null
+  let trapVisitTimeStart = postValues?.trapVisitStartTime || null
 
   const combinedOpsandPostProcessing = {
-    ...trapOperationsState[id].values,
-    ...trapPostProcessingState[id].values,
+    ...opsValues,
+    ...postValues,
   }
 
   // if trapVisitTime, which is time for checking, set both to the same value
@@ -116,7 +114,7 @@ export const buildTrapVisitSubmission = ({
     trapVisitTimeEnd,
     fishProcessed: returnNullableTableId(
       fishProcessedValues.indexOf(
-        trapOperationsState[id].values.gearStatus === 'S'
+        opsValues.gearStatus === 'S'
           ? 'no catch data, setting trap'
           : combinedOpsandPostProcessing.conditionCode === '4'
             ? 'not recorded'
@@ -125,7 +123,7 @@ export const buildTrapVisitSubmission = ({
     ),
     whyFishNotProcessed: returnNullableTableId(
       whyFishNotProcessedValues.indexOf(
-        trapOperationsState[id].values.gearStatus === 'S' ||
+        opsValues.gearStatus === 'S' ||
           combinedOpsandPostProcessing.conditionCode === '4'
           ? 'not recorded'
           : fishProcessingState?.[id]?.values?.reasonForNotProcessing
@@ -137,33 +135,25 @@ export const buildTrapVisitSubmission = ({
         (trapLocation: any) =>
           trapLocation.id === visitSetupState[id].values.trapLocationId
       )?.equipmentId || null,
-    coneDepth: trapOperationsState[id].values.coneDepth
-      ? parseFloat(trapOperationsState[id].values.coneDepth)
-      : null,
+    coneDepth: opsValues.coneDepth ? parseFloat(opsValues.coneDepth) : null,
     trapInThalweg:
-      typeof trapOperationsState?.[id]?.values?.trapInThalweg === 'boolean'
-        ? trapOperationsState?.[id]?.values?.trapInThalweg
+      typeof opsValues?.trapInThalweg === 'boolean'
+        ? opsValues?.trapInThalweg
         : null,
     trapFunctioning: returnNullableTableId(
-      trapFunctioningValues.indexOf(trapOperationsState[id].values.trapStatus)
+      trapFunctioningValues.indexOf(opsValues.trapStatus)
     ),
     whyTrapNotFunctioning: returnNullableTableId(
-      whyTrapNotFunctioningValues.indexOf(
-        trapOperationsState[id].values.reasonNotFunc
-      )
+      whyTrapNotFunctioningValues.indexOf(opsValues.reasonNotFunc)
     ),
     trapStatusAtEnd: returnNullableTableId(
       trapStatusAtEndValues.indexOf(
-        `${trapPostProcessingState[id].values.endingTrapStatus}`.toLowerCase()
+        `${postValues.endingTrapStatus}`.toLowerCase()
       )
     ),
     totalRevolutions:
-      (trapPostProcessingState[id].values.totalRevolutions ??
-      trapOperationsState[id].values.totalRevolutions)
-        ? parseFloat(
-            trapPostProcessingState[id].values.totalRevolutions ??
-              trapOperationsState[id].values.totalRevolutions
-          )
+      (postValues.totalRevolutions ?? opsValues.totalRevolutions)
+        ? parseFloat(postValues.totalRevolutions ?? opsValues.totalRevolutions)
         : null,
     rpmAtStart: calcAvgValue([startRpm1, startRpm2, startRpm3]),
     rpmAtEnd: calcAvgValue([endRpm1, endRpm2, endRpm3]),
@@ -179,21 +169,18 @@ export const buildTrapVisitSubmission = ({
       programs: visitSetupDefaultState.programs,
     }),
     trapCoordinates: {
-      xCoord: trapPostProcessingState[id].values.trapLatitude,
-      yCoord: trapPostProcessingState[id].values.trapLongitude,
+      xCoord: postValues.trapLatitude,
+      yCoord: postValues.trapLongitude,
       datum: null,
       projection: null,
     },
-    inHalfConeConfiguration:
-      trapOperationsState[id].values.coneSetting === 'half' ? true : false,
-    debrisVolumeGal: trapPostProcessingState[id].values.debrisVolume
-      ? parseFloat(trapPostProcessingState[id].values.debrisVolume)
+    inHalfConeConfiguration: opsValues.coneSetting === 'half' ? true : false,
+    debrisVolumeGal: postValues.debrisVolume
+      ? parseFloat(postValues.debrisVolume)
       : null,
     qcCompleted: null,
     qcCompletedAt: null,
-    comments: trapPostProcessingState[id].values.comments
-      ? trapPostProcessingState[id].values.comments
-      : null,
+    comments: postValues.comments ? postValues.comments : null,
     createdBy: userCredentialsStore.id,
     // new form fields
     revCounter: combinedOpsandPostProcessing.revCounter || null,
@@ -237,15 +224,9 @@ export const buildTrapVisitSubmission = ({
       'substrate',
       dropdownsState
     ),
-    length: trapOperationsState[id].values.length
-      ? parseFloat(trapOperationsState[id].values.length)
-      : null,
-    width: trapOperationsState[id].values.width
-      ? parseFloat(trapOperationsState[id].values.width)
-      : null,
-    depth: trapOperationsState[id].values.depth
-      ? parseFloat(trapOperationsState[id].values.depth)
-      : null,
+    length: opsValues.length ? parseFloat(opsValues.length) : null,
+    width: opsValues.width ? parseFloat(opsValues.width) : null,
+    depth: opsValues.depth ? parseFloat(opsValues.depth) : null,
     samplingAltered:
       typeof combinedOpsandPostProcessing.samplingAltered === 'boolean'
         ? combinedOpsandPostProcessing.samplingAltered
@@ -589,6 +570,10 @@ export const buildAllCatchRawSubmissions = ({
               markPositionId: returnNullableTableId(
                 bodyPartValues.indexOf(markObj.markPosition)
               ),
+              // e.g. a hatchery CWT's tag code -> existing_marks.mark_code
+              markCode: markObj.markCode
+                ? String(markObj.markCode).trim() || null
+                : null,
             }
           }),
           geneticSamplingData: filterAndPrepareData(

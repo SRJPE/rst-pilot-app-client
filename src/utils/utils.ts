@@ -10,18 +10,29 @@ export const checkOtherTabForms = ({
   activeTabId,
   reduxState,
   schema,
+  getSchemaForTab,
+  requireAllTabs = false,
 }: {
   tabSlice: any
   activeTabId: string | null
   reduxState: any
   schema: ObjectSchema<any>
+  // Validate each tab with its own schema (tabs can be different traps with
+  // different configured fields). Falls back to `schema`.
+  getSchemaForTab?: (tabId: string) => ObjectSchema<any> | null | undefined
+  // Treat a tab with no saved values as invalid. Without this, yup's
+  // isValidSync(undefined) on an optional object returns true, so a tab the
+  // user never opened counts as valid.
+  requireAllTabs?: boolean
 }) => {
   const tabIds = Object.keys(tabSlice.tabs)
 
   const otherTabsValidity = tabIds.map(tabId => {
     if (tabId !== activeTabId) {
       const tabFormValues = reduxState[tabId]?.values
-      const formIsValid = schema?.isValidSync(tabFormValues)
+      if (requireAllTabs && !tabFormValues) return false
+      const tabSchema = getSchemaForTab?.(tabId) ?? schema
+      const formIsValid = tabSchema?.isValidSync(tabFormValues)
       return formIsValid
     }
 
@@ -1148,38 +1159,23 @@ export const shouldRenderField = ({
   return false
 }
 
-const getRunInitials = (run: string) => {
-  let runToUse = run
-  if (run.toLowerCase() === 'not recorded') {
-    runToUse = ''
-  } else if (run.toLowerCase() === 'late fall') {
-    runToUse = 'fall'
-  }
-
-  return runToUse
-    .split(' ') // split into words
-    .map(word => word[0]) // take first letter of each
-    .join('') // join them back together
-    .toUpperCase() // make sure they’re uppercase
-}
+// California water year: Oct 1 – Sep 30, labeled by the year it ends in.
+const getWaterYear = (date: Date) =>
+  date.getMonth() >= 9 ? date.getFullYear() + 1 : date.getFullYear()
 
 const getNextSampleSuffix = ({
   arr,
   targetString,
   suffixPadding = 3,
-  adiposeFish,
 }: {
   arr: { sampleId?: string }[]
   targetString?: string
   suffixPadding?: number
-  adiposeFish?: boolean
 }) => {
   let filtered = arr
 
-  if (adiposeFish) {
-    filtered = arr.filter(item => item.sampleId?.startsWith(targetString ?? ''))
-  } else if (targetString) {
-    filtered = arr.filter(item => (item.sampleId ?? '').includes(targetString))
+  if (targetString) {
+    filtered = arr.filter(item => item.sampleId?.startsWith(targetString))
   }
 
   if (filtered.length === 0) {
@@ -1213,8 +1209,6 @@ export const formatGeneticsSampleId = ({
   species,
   geneticSamplesArray,
   taxonArray = [],
-  fishRunValue,
-  fishAdiposeClippedValue,
   trapOperationsState,
   activeTabId,
 }: {
@@ -1222,8 +1216,6 @@ export const formatGeneticsSampleId = ({
   species: string
   geneticSamplesArray: any[]
   taxonArray?: any[]
-  fishRunValue?: string
-  fishAdiposeClippedValue?: boolean
   trapOperationsState?: any
   activeTabId: string
 }) => {
@@ -1231,49 +1223,34 @@ export const formatGeneticsSampleId = ({
 
   const programNameLower = programName.toLowerCase()
 
-  const trapOperationsValues = trapOperationsState?.[activeTabId]?.values
-  let currentYear = new Date().getFullYear()
-
-  if (trapOperationsValues) {
-    currentYear = new Date(
-      trapOperationsValues.trapVisitTime ??
-        trapOperationsValues.sampleTime ??
-        trapOperationsValues.trapVisitStopTime ??
-        trapOperationsValues.trapVisitStartTime
-    ).getFullYear()
-  }
-
   if (programNameLower.includes('yolo') || programNameLower.includes('flow')) {
-    if (species.toLowerCase().includes('chinook')) {
-      const runAbbreviation = fishRunValue ? getRunInitials(fishRunValue) : ''
-      const adiposeString = fishAdiposeClippedValue ? 'Ad_minus' : 'Ad_plus'
+    // YBFMP standard: OrganismCode_WaterYear_###
+    const organismCode = taxonArray.find(
+      (item: any) => item.commonname === species
+    )?.abbreviationCode
 
-      const yearAdiposeRun = `${currentYear}${adiposeString}-${runAbbreviation}`
-
-      const sampleIdSuffix = getNextSampleSuffix({
-        arr: geneticSamplesArray,
-        targetString: yearAdiposeRun,
-        suffixPadding: 3,
-        adiposeFish: true,
-      })
-      sampleId = `${yearAdiposeRun}_${sampleIdSuffix}`
-    } else {
-      const taxonObj = taxonArray.find(
-        (item: any) => item.commonname === species
-      )
-      const taxonAbbreviation = taxonObj?.abbreviationCode
-
-      if (!taxonAbbreviation) {
-        return sampleId
-      }
-
-      const sampleIdSuffix = getNextSampleSuffix({
-        arr: geneticSamplesArray,
-        targetString: taxonAbbreviation,
-        suffixPadding: 3,
-      })
-      sampleId = `${currentYear}_${taxonAbbreviation}_${sampleIdSuffix}`
+    if (!organismCode) {
+      return sampleId
     }
+
+    const trapOperationsValues = trapOperationsState?.[activeTabId]?.values
+    const visitTime =
+      trapOperationsValues?.trapVisitTime ??
+      trapOperationsValues?.sampleTime ??
+      trapOperationsValues?.trapVisitStopTime ??
+      trapOperationsValues?.trapVisitStartTime
+    const visitDate = visitTime ? new Date(visitTime) : new Date()
+    const waterYear = getWaterYear(
+      isNaN(visitDate.getTime()) ? new Date() : visitDate
+    )
+
+    const prefix = `${organismCode}_${waterYear}_`
+    const sampleIdSuffix = getNextSampleSuffix({
+      arr: geneticSamplesArray,
+      targetString: prefix,
+      suffixPadding: 3,
+    })
+    sampleId = `${prefix}${sampleIdSuffix}`
   } else if (
     programNameLower.includes('battle') ||
     programNameLower.includes('clear')
@@ -1311,6 +1288,25 @@ export const getDBValue = (
   const id = find(dropdownValues, { code: value })?.id || null
   return id
 }
+
+// Reverse of getDBValue: a stored dropdown id back to the code the form uses.
+export const getDBCode = (
+  id: any,
+  dropdownName: string,
+  dropdownsState: any
+) => {
+  if (id === null || id === undefined || id === '') return ''
+  const dropdownValues = dropdownsState?.values?.[dropdownName]
+  return find(dropdownValues, (item: any) => item?.id == id)?.code ?? ''
+}
+
+// Genetics sample-ID helpers live in a pure module so they can be unit
+// tested in node; re-exported here for existing imports.
+export {
+  normalizeSampleId,
+  collectKnownSampleIds,
+  findFishForDuplicate,
+} from './helpers/sampleIds'
 
 type FishParts = {
   species: string

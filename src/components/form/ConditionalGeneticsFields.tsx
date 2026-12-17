@@ -124,7 +124,9 @@ const ConditionalTrapVisitFields = ({
               placeholder='Select Data Recorder'
               onValueChange={(itemValue: string) => {
                 setFieldValue('dataRecorder', itemValue)
-                setFieldTouched('dataRecorder', true)
+                // No validation here: setFieldValue validates with the new value; validating
+                // on touch too would use the old (empty) one and flash a 'required' error.
+                setFieldTouched('dataRecorder', true, false)
               }}
               setFieldTouched={() => setFieldTouched('dataRecorder')}
               selectOptions={values?.crew?.map((crewMember: any) => ({
@@ -223,7 +225,9 @@ const ConditionalTrapVisitFields = ({
               accessibilityLabel={fieldName}
               value={`${values[fieldName]}`}
               onChange={(value: any) => {
-                setFieldTouched(fieldName, true)
+                // No validation here: setFieldValue validates with the new value; validating
+                // on touch too would use the old (empty) one and flash a 'required' error.
+                setFieldTouched(fieldName, true, false)
                 if (value === 'true') {
                   setFieldValue(fieldName, true)
                 } else {

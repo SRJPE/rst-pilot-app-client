@@ -103,6 +103,12 @@ const Home = ({
   const fetchStatus = useSelector(
     (state: RootState) => state.trapVisitFormPostBundler.fetchStatus
   )
+  const syncErrors = useSelector(
+    (state: RootState) => state.trapVisitFormPostBundler.syncErrors ?? {}
+  )
+  const failedVisitCount = pendingVisitDrafts.filter(
+    ([tabId]) => syncErrors[tabId]
+  ).length
   const isLoading =
     fetchStatus === 'initial-state' || fetchStatus === 'fetch-pending'
 
@@ -315,11 +321,21 @@ const Home = ({
           >
             <AlertDialog
               title='Pending Trap Visits'
-              description={`There ${
-                pendingVisitDrafts.length === 1
-                  ? 'is 1 trap visit'
-                  : `are ${pendingVisitDrafts.length} trap visits`
-              } that haven't been uploaded to the database yet. You may view, edit, and resave.`}
+              description={
+                failedVisitCount > 0
+                  ? `${
+                      failedVisitCount === 1
+                        ? '1 trap visit'
+                        : `${failedVisitCount} trap visits`
+                    } failed to upload and need${
+                      failedVisitCount === 1 ? 's' : ''
+                    } fixing. Tap to see what went wrong and fix it.`
+                  : `There ${
+                      pendingVisitDrafts.length === 1
+                        ? 'is 1 trap visit'
+                        : `are ${pendingVisitDrafts.length} trap visits`
+                    } that haven't been uploaded to the database yet. You may view, edit, and resave.`
+              }
               onPress={() => {
                 navigation.navigate('Pending Trap Visits')
                 setStaggerOpen(false)

@@ -8,6 +8,9 @@ interface TrapOperationsStateI {
   completed: boolean
   values: TrapOperationsValuesI
   errors: { [name: string]: any }
+  // Formik touched state, so a returning tab shows errors only for fields
+  // the user interacted with (not every empty required field).
+  touched?: { [name: string]: any }
 }
 
 export interface TrapOperationsValuesI {
@@ -60,9 +63,12 @@ export const trapOperationsSlice = createSlice({
   reducers: {
     resetTrapOperationsSlice: () => initialState,
     saveTrapOperations: (state, action) => {
-      const { tabId, values, errors } = action.payload
+      const { tabId, values, errors, touched } = action.payload
       state[tabId] = {
         completed: true,
+        // Saves that don't come from the tab's own form (copy values to
+        // other tabs, arrival-date sync) pass no touched; keep what was there.
+        touched: touched ?? state?.[tabId]?.touched ?? {},
         values: {
           ...values,
           trapVisitStartTime: action?.payload?.values?.trapVisitStartTime

@@ -67,6 +67,12 @@ export default function AddExistingMark({
             <Popover.Body p={4}>
               <VStack space={2}>
                 <Text fontSize='md'>
+                  Existing marks are marks already on the fish when it was
+                  caught (e.g. a hatchery coded wire tag or bismark brown). Use
+                  Tag Fish only for marks your crew applies during this visit.
+                </Text>
+                <Divider />
+                <Text fontSize='md'>
                   The existing mark buttons display abbreviated versions of
                   marks recently used for efficiency trials. If you catch a fish
                   with other existing marks, please click on “select another
@@ -87,7 +93,9 @@ export default function AddExistingMark({
                 </Text>
                 <HStack space={2} alignItems='flex-start'>
                   <Avatar size={'2'} mt={'2'} />
-                  <Text fontSize='md'>CWT: Coded wire tag</Text>
+                  <Text fontSize='md'>
+                    CWT: Coded wire tag (enter the tag code in Mark Code)
+                  </Text>
                 </HStack>
                 <HStack space={2} alignItems='flex-start'>
                   <Avatar size={'2'} mt={'2'} />
