@@ -77,6 +77,84 @@ import {
 } from '../../utils/hooks/useFormDraftAutosave'
 import { store } from '../../redux/store'
 
+/**
+ * Everything this screen derives from a tab's program + trap location: the
+ * fields to render and the schema to validate them with.
+ *
+ * Pure, and computed during render (useMemo) rather than in an effect. It
+ * used to live in useState set by an effect, so the first render of a newly
+ * selected tab ran with the PREVIOUS tab's schema - and resetNonExistentFields
+ * then nulled every value of the new tab that the old schema didn't know
+ * about (e.g. equipment-specific fields when traps differ). Also used to
+ * validate the other tabs against their own config, not the active tab's.
+ */
+const buildTrapOpsFormConfig = ({
+  visitSetupDefaults,
+  programId,
+  trapLocationId,
+  activePage,
+  conditionCode,
+}: {
+  visitSetupDefaults: any
+  programId: number | null | undefined
+  trapLocationId: number | null | undefined
+  activePage: string | undefined
+  conditionCode: string | null | undefined
+}) => {
+  const trapPermitInfo = find(
+    visitSetupDefaults?.permitInfo,
+    (permit: any) => permit.programId === programId
+  )
+  const trapLocationInfo = find(
+    visitSetupDefaults?.trapLocations,
+    (trapLocation: any) => trapLocation.id === trapLocationId
+  )
+  const selectedProgramObj = find(
+    visitSetupDefaults?.programs,
+    (program: any) => program.id === programId
+  )
+
+  if (!selectedProgramObj?.programFormFields?.length) {
+    return {
+      trapPermitInfo,
+      trapLocationInfo,
+      selectedProgramObj,
+      sectionFields: null as any,
+      programFormFields: null as any,
+      validationSchema: trapOperationsSchema as any,
+    }
+  }
+
+  // null equipmentId indicates field displayed for all equipment types
+  const trapEquipmentType = trapLocationInfo?.equipmentId || null
+  let sectionFields = selectedProgramObj.programFormFields.filter(
+    (field: any) =>
+      field.formSection === activePage &&
+      (field.equipmentId === null || field.equipmentId === trapEquipmentType)
+  )
+
+  if (conditionCode === '4') {
+    sectionFields = sectionFields.map((field: any) =>
+      ['length', 'width', 'depth', 'substrate'].includes(field.fieldName)
+        ? { ...field, required: false }
+        : field
+    )
+  }
+
+  return {
+    trapPermitInfo,
+    trapLocationInfo,
+    selectedProgramObj,
+    sectionFields,
+    programFormFields: selectedProgramObj.programFormFields,
+    validationSchema: generateDynamicTrapOpsSchema(
+      sectionFields,
+      conditionCode,
+      isCoreLegacyProgram(selectedProgramObj)
+    ) as any,
+  }
+}
+
 const mapStateToProps = (state: RootState) => {
   return {
     reduxState: state.trapOperations,
@@ -103,6 +181,7 @@ const mapStateToProps = (state: RootState) => {
     previousTrapVisits:
       state.trapVisitFormPostBundler.previousTrapVisitSubmissions,
     trapPostProcessingStore: state.trapPostProcessing,
+    visitSetupStore: state.visitSetup,
     conditionCode:
       (
         state.trapPostProcessing[state.tabSlice.activeTabId ?? 'placeholderId']
@@ -131,6 +210,7 @@ const TrapOperations = ({
   visitSetupDefaults,
   previousTrapVisits,
   trapPostProcessingStore,
+  visitSetupStore,
   conditionCode,
 }: {
   navigation: any
@@ -147,6 +227,7 @@ const TrapOperations = ({
   visitSetupDefaults: any
   previousTrapVisits: any
   trapPostProcessingStore: any
+  visitSetupStore: any
   conditionCode: string | null
 }) => {
   const dispatch = useDispatch<AppDispatch>()
@@ -177,99 +258,55 @@ const TrapOperations = ({
   // previous tab's arrival time, or null.
   const endTimeRef = useRef(endTime)
   endTimeRef.current = endTime
-  const [trapPermitInfo, setTrapPermitInfo] = useState<any>(null)
-  const [trapLocationInfo, setTrapLocationInfo] = useState<any>(null)
-  const [selectedProgramObj, setSelectedProgramObj] = useState<any>(null)
-  const [validationSchema, setValidationSchema] = useState<any>(null)
-  const [programFormFields, setProgramFormFields] = useState<any>(null)
-  const [sectionFields, setSectionFields] = useState<any>(null)
   const inputRefs = useRef({}) // key: field name, value: ref
   const [mostRecentTrapVisit, setMostRecentTrapVisit] = useState<any>(null)
 
   const allTabIds: string[] = Object.keys(tabSlice.tabs)
 
-  useEffect(() => {
-    // flow threshold on trap location
-    // TO DO: temp threshold WILL permit info (Needs to be refactored in db and monitoring program setup)
-    const currentTrapPermitInfo = find(
-      visitSetupDefaults.permitInfo,
-      (permit: any) => permit.programId === selectedProgramId
-    )
-
-    const currentTrapLocationInfo = find(
-      visitSetupDefaults.trapLocations,
-      (trapLocation: any) => trapLocation.id === selectedTrapLocationId
-    )
-    setTrapPermitInfo(currentTrapPermitInfo)
-
-    setTrapLocationInfo(currentTrapLocationInfo)
-
-    const currentProgramInfo = find(
-      visitSetupDefaults.programs,
-      (program: any) => program.id === selectedProgramId
-    )
-    setSelectedProgramObj(currentProgramInfo)
-
-    if (currentProgramInfo?.programFormFields?.length) {
-      const trapEquimentType =
-        find(
-          visitSetupDefaults?.trapLocations,
-          (trapLocation: any) => trapLocation.id === selectedTrapLocationId
-        )?.equipmentId || null
-
-      // get fields for this section and equipment type, if applicable
-      // null equipmentId indicates field displayed for all equipment types
-      let sectionFields = currentProgramInfo?.programFormFields.filter(
-        (field: any) =>
-          field.formSection === activePage &&
-          (field.equipmentId === null || field.equipmentId === trapEquimentType)
-      )
-
-      if (conditionCode && conditionCode === '4') {
-        sectionFields = sectionFields.map((field: any) => {
-          if (
-            ['length', 'width', 'depth', 'substrate'].includes(field.fieldName)
-          ) {
-            const updatedField = {
-              ...field,
-              required: false,
-            }
-            return updatedField
-          }
-          return field
-        })
-      }
-
-      setSectionFields(sectionFields)
-      setProgramFormFields(currentProgramInfo?.programFormFields)
-      const dynamicTrapOpsSchema = generateDynamicTrapOpsSchema(
-        sectionFields,
+  const {
+    trapPermitInfo,
+    trapLocationInfo,
+    selectedProgramObj,
+    sectionFields,
+    programFormFields,
+    validationSchema,
+  } = useMemo(
+    () =>
+      buildTrapOpsFormConfig({
+        visitSetupDefaults,
+        programId: selectedProgramId,
+        trapLocationId: selectedTrapLocationId,
+        activePage,
         conditionCode,
-        isCoreLegacyProgram(currentProgramInfo)
-      )
-      setValidationSchema(dynamicTrapOpsSchema)
-    } else {
-      setSectionFields(null)
-      setProgramFormFields(null)
-      setValidationSchema(trapOperationsSchema)
-    }
-  }, [
-    visitSetupDefaults.permitInfo,
-    selectedTrapLocationId,
-    visitSetupDefaults.programs,
-    activePage,
-    visitSetupDefaults?.trapLocations,
-    selectedTrapLocationId,
-    conditionCode,
-    // Pre-existing bug: this effect reads selectedProgramId (via
-    // currentProgramInfo) but never re-ran when it changed on its own. On a
-    // cold rehydrate, selectedProgramId (from the persisted visitSetup slice)
-    // can resolve to its real value AFTER visitSetupDefaults.programs has
-    // already settled - the effect fired once against a stale/undefined
-    // selectedProgramId, found no matching program, and then never fired
-    // again, permanently stuck with programFormFields/sectionFields = null.
-    selectedProgramId,
-  ])
+      }),
+    [
+      visitSetupDefaults.permitInfo,
+      visitSetupDefaults.programs,
+      visitSetupDefaults.trapLocations,
+      selectedProgramId,
+      selectedTrapLocationId,
+      activePage,
+      conditionCode,
+    ]
+  )
+
+  // Each tab validated against ITS OWN program/trap/condition code, so a tab
+  // whose trap has different fields isn't judged by the active tab's schema.
+  const getSchemaForTab = (tabId: string) => {
+    if (tabId === activeTabId) return validationSchema
+    const tabVisitSetup = visitSetupStore?.[tabId]?.values
+    const tabConditionCode =
+      trapPostProcessingStore?.[tabId]?.values?.conditionCode ??
+      reduxState?.[tabId]?.values?.conditionCode ??
+      null
+    return buildTrapOpsFormConfig({
+      visitSetupDefaults,
+      programId: tabVisitSetup?.programId,
+      trapLocationId: tabVisitSetup?.trapLocationId,
+      activePage,
+      conditionCode: tabConditionCode,
+    }).validationSchema
+  }
 
   useEffect(() => {
     const previousTrapVisitsForLocation = previousTrapVisits
@@ -363,9 +400,10 @@ const TrapOperations = ({
     }, [waterTemperatureValue, unit])
   }
 
-  const checkForErrors = (values: any) => {
+  const checkForErrors = (values: any, schema: any = validationSchema) => {
+    if (!schema) return {}
     try {
-      validationSchema.validateSync(values, {
+      schema.validateSync(values, {
         abortEarly: false,
         context: { values },
       })
@@ -375,13 +413,19 @@ const TrapOperations = ({
     }
   }
 
-  const onSubmit = (values: any, tabId: string | null) => {
+  const onSubmit = (values: any, tabId: string | null, touched?: any) => {
     if (tabId) {
       const errors = checkForErrors(values)
 
       dispatch(
         saveTrapOperations({
           tabId,
+          // The fields the user actually interacted with. Previously the
+          // saved `errors` were reused as initialTouched, so every empty
+          // required field of a half-filled save came back "touched" and
+          // turned red the moment Trap Status revealed them.
+          // Copy: Redux freezes what it stores, and this is Formik's object.
+          touched: touched ? { ...touched } : undefined,
           values: {
             ...values,
             waterTurbidity: values.recordTurbidityInPostProcessing
@@ -499,7 +543,17 @@ const TrapOperations = ({
     activeTabId,
     reduxState,
     schema: validationSchema,
+    getSchemaForTab,
+    // A trap tab that was never opened has no values yet; it must not count
+    // as valid (it used to, letting the visit proceed with that trap empty).
+    requireAllTabs: true,
   })
+
+  // The unmount save and the registered drawer save run long after the
+  // render that created them; read the latest onSubmit (current schema,
+  // reduxState, tab list, otherTabFormsValid) instead of a stale closure.
+  const onSubmitRef = useRef(onSubmit)
+  onSubmitRef.current = onSubmit
 
   useEffect(() => {
     if (activeTabId) {
@@ -533,7 +587,8 @@ const TrapOperations = ({
     direction: 'left' | 'right',
     values: any,
     warningResultFlow: boolean,
-    warningResultTemp: boolean
+    warningResultTemp: boolean,
+    touched?: any
   ) => {
     if (activeTabId && activeTabId != 'placeholderId') {
       const destination =
@@ -563,7 +618,7 @@ const TrapOperations = ({
 
       setTimeout(() => {
         DeviceEventEmitter.emit('event.load', {
-          process: () => onSubmit(values, activeTabId),
+          process: () => onSubmit(values, activeTabId, touched),
           callback,
         })
       }, 1000)
@@ -959,7 +1014,6 @@ const TrapOperations = ({
       validationSchema={validationSchema}
       enableReinitialize={true}
       validateOnMount={false}
-      isInitialValid={true}
       // validateOnChange={false}
       initialValues={
         activeTabId
@@ -973,11 +1027,10 @@ const TrapOperations = ({
           ? reduxState[activeTabId].errors
           : null
       }
-      initialTouched={
-        activeTabId && reduxState[activeTabId]?.errors
-          ? reduxState[activeTabId].errors
-          : {}
-      }
+      // The tab's real saved touched state - NOT its saved errors. Using
+      // errors here marked every empty required field of a half-filled save
+      // as touched, so they all turned red at once on return.
+      initialTouched={(activeTabId && reduxState[activeTabId]?.touched) || {}}
       // only create initial error when form is not completed
       onSubmit={() => {}}
     >
@@ -993,11 +1046,15 @@ const TrapOperations = ({
         values,
         initialValues,
       }) => {
-        resetNonExistentFields(values, setFieldValue)
-
-        if (isBeachSeine && !values.trapStatus) {
-          setFieldValue('trapStatus', 'trap functioning normally')
-        }
+        // Side effects belong in an effect, not in render. Keyed on the
+        // config so it runs once the (now render-time, per-tab) schema is
+        // known, and again if the program/trap config changes.
+        useEffect(() => {
+          resetNonExistentFields(values, setFieldValue)
+          if (isBeachSeine && !values.trapStatus) {
+            setFieldValue('trapStatus', 'trap functioning normally')
+          }
+        }, [validationSchema, sectionFields, isBeachSeine])
 
         const isValid = validationSchema?.isValidSync(values)
 
@@ -1047,39 +1104,44 @@ const TrapOperations = ({
                     trapVisitStartTime: new Date(),
                   },
                   errors,
+                  touched: { ...touched },
                 })
               )
             } else {
+              const mergedValues = {
+                ...tabIdValues,
+                coneSetting: tabIdValues?.coneSetting,
+                reasonNotFunc: tabIdValues?.reasonNotFunc,
+                recordTurbidityInPostProcessing:
+                  values.recordTurbidityInPostProcessing,
+                rpm1: tabIdValues?.rpm1,
+                rpm2: tabIdValues?.rpm2,
+                rpm3: tabIdValues?.rpm3,
+                trapStatus: tabIdValues?.trapStatus,
+                trapVisitStartTime: tabIdValues?.trapVisitStartTime,
+                flowMeasure: values.flowMeasure,
+                flowMeasureUnit: values.flowMeasureUnit,
+                waterTurbidity:
+                  values.waterTurbidity !== '' && values.waterTurbidity !== null
+                    ? Number(values.waterTurbidity)
+                    : values.waterTurbidity,
+                waterTurbidityUnit: values.waterTurbidityUnit,
+                waterTemperature: values.waterTemperature,
+                waterTemperatureUnit: values.waterTemperatureUnit,
+                trapVisitStopTime:
+                  tabId === activeTabId
+                    ? endTime
+                    : tabIdValues?.trapVisitStopTime,
+              }
               dispatch(
                 saveTrapOperations({
                   tabId,
-                  values: {
-                    ...tabIdValues,
-                    coneSetting: tabIdValues?.coneSetting,
-                    reasonNotFunc: tabIdValues?.reasonNotFunc,
-                    recordTurbidityInPostProcessing:
-                      values.recordTurbidityInPostProcessing,
-                    rpm1: tabIdValues?.rpm1,
-                    rpm2: tabIdValues?.rpm2,
-                    rpm3: tabIdValues?.rpm3,
-                    trapStatus: tabIdValues?.trapStatus,
-                    trapVisitStartTime: tabIdValues?.trapVisitStartTime,
-                    flowMeasure: values.flowMeasure,
-                    flowMeasureUnit: values.flowMeasureUnit,
-                    waterTurbidity:
-                      values.waterTurbidity !== '' &&
-                      values.waterTurbidity !== null
-                        ? Number(values.waterTurbidity)
-                        : values.waterTurbidity,
-                    waterTurbidityUnit: values.waterTurbidityUnit,
-                    waterTemperature: values.waterTemperature,
-                    waterTemperatureUnit: values.waterTemperatureUnit,
-                    trapVisitStopTime:
-                      tabId === activeTabId
-                        ? endTime
-                        : tabIdValues?.trapVisitStopTime,
-                  },
-                  errors,
+                  values: mergedValues,
+                  // This tab's own errors against its own schema - not the
+                  // active tab's Formik errors, which made an untouched tab
+                  // look complete and error-free. A tab never opened still
+                  // has no trapStatus, so it stays invalid.
+                  errors: checkForErrors(mergedValues, getSchemaForTab(tabId)),
                 })
               )
             }
@@ -1095,7 +1157,8 @@ const TrapOperations = ({
                   buttonDirection,
                   values,
                   warningResultFlow,
-                  warningResultTemp
+                  warningResultTemp,
+                  touched
                 )
                 dispatch(setActiveTab(activeTabId))
               }}
@@ -1138,6 +1201,11 @@ const TrapOperations = ({
           valuesRef.current = values
         }, [values])
 
+        const touchedRef = useRef(touched)
+        useEffect(() => {
+          touchedRef.current = touched
+        }, [touched])
+
         const activeStepRef = useRef(navigationSlice.activeStep)
         useEffect(() => {
           activeStepRef.current = navigationSlice.activeStep
@@ -1146,15 +1214,25 @@ const TrapOperations = ({
         useEffect(() => {
           return () => {
             if (activeStepRef.current === 2) {
-              onSubmit(valuesRef.current, activeTabId)
+              onSubmitRef.current(
+                valuesRef.current,
+                activeTabId,
+                touchedRef.current
+              )
             }
           }
         }, [])
 
         useEffect(() => {
-          registerSaveHandler(() => onSubmit(values, activeTabId))
+          registerSaveHandler(() =>
+            onSubmitRef.current(
+              valuesRef.current,
+              activeTabId,
+              touchedRef.current
+            )
+          )
           return () => registerSaveHandler(null)
-        }, [values, activeTabId, endTime])
+        }, [activeTabId])
 
         // Crash safety: autosave what's typed here (and the arrival time,
         // which lives outside Formik) as a draft, and put it back after a

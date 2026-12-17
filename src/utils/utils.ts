@@ -10,18 +10,29 @@ export const checkOtherTabForms = ({
   activeTabId,
   reduxState,
   schema,
+  getSchemaForTab,
+  requireAllTabs = false,
 }: {
   tabSlice: any
   activeTabId: string | null
   reduxState: any
   schema: ObjectSchema<any>
+  // Validate each tab with its own schema (tabs can be different traps with
+  // different configured fields). Falls back to `schema`.
+  getSchemaForTab?: (tabId: string) => ObjectSchema<any> | null | undefined
+  // Treat a tab with no saved values as invalid. Without this, yup's
+  // isValidSync(undefined) on an optional object returns true, so a tab the
+  // user never opened counts as valid.
+  requireAllTabs?: boolean
 }) => {
   const tabIds = Object.keys(tabSlice.tabs)
 
   const otherTabsValidity = tabIds.map(tabId => {
     if (tabId !== activeTabId) {
       const tabFormValues = reduxState[tabId]?.values
-      const formIsValid = schema?.isValidSync(tabFormValues)
+      if (requireAllTabs && !tabFormValues) return false
+      const tabSchema = getSchemaForTab?.(tabId) ?? schema
+      const formIsValid = tabSchema?.isValidSync(tabFormValues)
       return formIsValid
     }
 
