@@ -68,20 +68,26 @@ export const userCredentialsSlice = createSlice({
   initialState: initialState,
   reducers: {
     clearUserCredentials: state => {
-      api
-        .post(`user/${state.azureUid}/logout`)
-        .then(response => {
-          SecureStore.deleteItemAsync('userAccessToken')
-            .then(response => SecureStore.deleteItemAsync('userRefreshToken'))
-            .then(response => SecureStore.deleteItemAsync('userIdToken'))
-            .then(response =>
-              SecureStore.deleteItemAsync('userAccessTokenExpiresAt')
-            )
-            .finally(() => console.log('Tokens Deleted'))
-        })
-        .catch(err => {
-          throw err
-        })
+      // Delete local tokens whether or not the server logout succeeds. When
+      // the session is already dead (e.g. revoked refresh token) the logout
+      // call 401s; deleting only on success left the bad tokens in place, so
+      // every later request re-opened the Session Expired modal forever.
+      const deleteTokens = () =>
+        Promise.all([
+          SecureStore.deleteItemAsync('userAccessToken'),
+          SecureStore.deleteItemAsync('userRefreshToken'),
+          SecureStore.deleteItemAsync('userIdToken'),
+          SecureStore.deleteItemAsync('userAccessTokenExpiresAt'),
+        ]).then(() => console.log('Tokens Deleted'))
+
+      if (state.azureUid) {
+        api
+          .post(`user/${state.azureUid}/logout`)
+          .catch(err => console.log('Server logout failed:', err?.message))
+          .finally(deleteTokens)
+      } else {
+        deleteTokens()
+      }
       console.log('state should be empty', initialState)
       resetNavigationSlice()
       return (state = cloneDeep(initialState))
