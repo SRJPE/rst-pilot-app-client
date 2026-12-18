@@ -100,7 +100,12 @@ api.interceptors.request.use(
             refreshResult === 'No refresh token found' ||
             refreshResult === 'Tokens could not be refreshed'
           ) {
-            store.dispatch(setForcedLogoutModalOpen(true))
+            // Only prompt a signed-in user. Once credentials are cleared
+            // (including the logout request clearUserCredentials itself
+            // sends), re-opening the modal would loop forever.
+            if (store.getState().userCredentials.azureUid) {
+              store.dispatch(setForcedLogoutModalOpen(true))
+            }
             return config
           }
 
